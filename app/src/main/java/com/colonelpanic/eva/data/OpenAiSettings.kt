@@ -24,6 +24,8 @@ class OpenAiSettings(
     private val prefs = context.applicationContext.getSharedPreferences("eva.settings", Context.MODE_PRIVATE)
     private val mutableHasKey = MutableStateFlow(secrets.read(API_KEY) != null)
     val hasApiKey = mutableHasKey.asStateFlow()
+    private val mutableHasGeminiKey = MutableStateFlow(secrets.read(GEMINI_API_KEY) != null)
+    val hasGeminiApiKey = mutableHasGeminiKey.asStateFlow()
     private val mutableTextModel = MutableStateFlow(prefs.getString(TEXT_MODEL, null) ?: OpenAiModels.TEXT)
     private val mutableRealtimeModel = MutableStateFlow(prefs.getString(REALTIME_MODEL, null) ?: OpenAiModels.REALTIME)
     private val mutableReasoningEffort =
@@ -165,6 +167,24 @@ class OpenAiSettings(
         onChanged()
     }
 
+    fun geminiApiKey(): String? = secrets.read(GEMINI_API_KEY)
+
+    fun saveGeminiApiKey(value: String) {
+        val trimmed = value.trim()
+        require(trimmed.length in 20..512 && trimmed.none { it.isWhitespace() }) { "That does not look like a Gemini API key." }
+        secrets.write(GEMINI_API_KEY, trimmed)
+        mutableHasGeminiKey.value = true
+        onCredentialChanged("provider/gemini-api")
+        onChanged()
+    }
+
+    fun clearGeminiApiKey() {
+        secrets.clear(GEMINI_API_KEY)
+        mutableHasGeminiKey.value = false
+        onCredentialChanged("provider/gemini-api")
+        onChanged()
+    }
+
     /** The paired host link, or empty when none is stored; connecting accepts either. */
     fun hostLink(): String = secrets.read(HOST_LINK).orEmpty()
 
@@ -196,6 +216,7 @@ class OpenAiSettings(
 
     private companion object {
         const val API_KEY = "openai.apiKey"
+        const val GEMINI_API_KEY = "gemini.apiKey"
         const val HOST_LINK = "broker.link"
         const val REALTIME_MODEL = "openai.realtimeModel"
         const val TEXT_MODEL = "openai.textModel"

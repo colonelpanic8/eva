@@ -70,6 +70,7 @@ data class SettingsUiState(
     val voiceSelection: com.colonelpanic.eva.data.VoiceProviderSettings.Selection =
         com.colonelpanic.eva.data.VoiceProviderSettings
             .Selection(),
+    val hasGeminiApiKey: Boolean = false,
     val hasHostLink: Boolean = false,
     val hasPortalToken: Boolean = false,
     val textModel: String = "",
@@ -129,7 +130,7 @@ data class SettingsUiState(
                 else -> hasCredential
             }
 
-    val hasCredential: Boolean get() = account != null || hasApiKey || hasHostLink
+    val hasCredential: Boolean get() = account != null || hasApiKey || hasGeminiApiKey || hasHostLink
 }
 
 /**
@@ -197,6 +198,8 @@ data class SettingsActions(
     val onVoiceSelection: (com.colonelpanic.eva.data.VoiceProviderSettings.Selection) -> Unit = {},
     val onSaveApiKey: (String) -> String? = { null },
     val onClearApiKey: () -> Unit = {},
+    val onSaveGeminiApiKey: (String) -> String? = { null },
+    val onClearGeminiApiKey: () -> Unit = {},
     val onSaveHostLink: (String) -> String? = { null },
     val onClearHostLink: () -> Unit = {},
     val onSelectTextModel: (String) -> Unit = {},

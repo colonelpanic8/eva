@@ -407,6 +407,14 @@ private fun AccountSection(
             onClear = actions.onClearXaiApiKey,
         )
         SecretField(
+            title = "Gemini API key",
+            helper = "Choose a gemini- model below to use it. Google AI Pro and Ultra include monthly credits for a paid key.",
+            label = "Gemini API key",
+            saved = state.hasGeminiApiKey,
+            onSave = actions.onSaveGeminiApiKey,
+            onClear = actions.onClearGeminiApiKey,
+        )
+        SecretField(
             title = "Paired host",
             helper = "Route conversations through a host you paired",
             label = "Paired host link",

@@ -4,6 +4,10 @@ All notable changes to EVA will be documented here.
 
 ## [Unreleased]
 
+### Added
+
+- Gemini for text and voice. Add a Gemini API key in Settings → Account and choose a `gemini-` text or voice model, such as `gemini-4-hydrogen` or `gemini-4-live`. Google AI Pro and Ultra include monthly credits for a paid key; claim them in AI Studio. A subscription sign-in is not used, because Google suspends accounts that reuse Gemini CLI or Antigravity logins in other apps.
+
 ### Changed
 
 - Two actions for the same extension, or a fifth action while four run, no longer fail

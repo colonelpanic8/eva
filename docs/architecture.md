@@ -366,6 +366,35 @@ delegation, expected answer captions, and nonzero decoded output through the
 Codex Live protocol. Bluetooth, locked-device behavior and a real delegated phone
 action remain separate verification targets.
 
+Gemini is reached with a Gemini API key (`provider/gemini-api`), never a Google
+account sign-in: Google forbids reusing Gemini CLI or Antigravity OAuth in other
+software. Google AI Pro and Ultra pay for the key through monthly Cloud credits that
+the subscriber claims in AI Studio. The model setting chooses the provider: a
+`gemini-` text or voice model routes that leg to Google, anything else to OpenAI, so
+text and voice can use different providers. The model picker lists the key's models
+from `models.list`, sorted by `generateContent` and `bidiGenerateContent` support.
+
+`GeminiTextProvider` uses `generateContent` with function calling and resends the
+conversation each turn. Model turns are echoed back unchanged so Gemini's thought
+signatures survive tool calls. EVA's text efforts map to Gemini thinking levels
+(`none` and `low` to LOW, `max` to XHIGH). A model that refuses the level gets its own
+default, with a notice.
+
+`GeminiLiveProvider` speaks the Live protocol over a `RealtimeMediaController`, the
+same controller as WebRTC voice, so focus, routing, cues, and failure handling are
+shared. Its Android link (`audio/gemini/`) owns the WebSocket, 16 kHz
+voice-communication capture with the platform echo canceller, and 24 kHz playback.
+It strips played audio before forwarding messages and reports when playback starts
+and drains. On `goAway` or a dropped socket it resumes the session with the latest
+resumption handle and context-window compression. Calls answered after a renewal go
+back as context, because the new connection never issued their IDs. Gemini answers
+speech on its own, so inputs are derived from transcription, model output,
+`interrupted`, and `turnComplete` rather than requested. Typed input and EVA
+context wait for the current turn, because client content interrupts generation.
+The voice efforts `minimal` (Live's default) sends no thinking level, and blocking
+functions are used. Higher efforts set a level and declare functions `NON_BLOCKING`,
+as Live requires.
+
 Realtime voice uses WebRTC audio and explicit microphone ownership, mute, route,
 focus, and teardown handling. The session owns its audible edges: a rising cue when
 the transport connects and a falling one when it is torn down, played once per
