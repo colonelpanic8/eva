@@ -79,6 +79,10 @@ import com.colonelpanic.eva.messaging.MessagingBackend
 import com.colonelpanic.eva.messaging.NotificationMessages
 import com.colonelpanic.eva.providers.BrokerConversationProvider
 import com.colonelpanic.eva.providers.BrokerEndpoint
+import com.colonelpanic.eva.providers.anthropic.ClaudeAccess
+import com.colonelpanic.eva.providers.anthropic.ClaudeModelCatalog
+import com.colonelpanic.eva.providers.anthropic.ClaudeModels
+import com.colonelpanic.eva.providers.anthropic.ClaudeTextProvider
 import com.colonelpanic.eva.providers.gemini.GeminiAccess
 import com.colonelpanic.eva.providers.gemini.GeminiLiveProvider
 import com.colonelpanic.eva.providers.gemini.GeminiModelCatalog
@@ -204,6 +208,7 @@ class EvaApplication :
     private var signInJob: Job? = null
     private val catalog = OpenAiModelCatalog()
     private val geminiCatalog = GeminiModelCatalog()
+    private val claudeCatalog = ClaudeModelCatalog()
     private val mutableModels = MutableStateFlow<Map<ModelKind, List<String>>>(emptyMap())
 
     /** Models this account can use, empty until credentials are present and the list loads. */
@@ -258,11 +263,14 @@ class EvaApplication :
 
     private fun geminiAccess(): GeminiAccess? = settings.geminiApiKey()?.let(::GeminiAccess)
 
+    private fun claudeAccess(): ClaudeAccess? = settings.claudeApiKey()?.let(::ClaudeAccess)
+
     /** Best effort: the picker still accepts a typed model name when this fails. */
     fun refreshModels() {
         val access = access()
         val gemini = geminiAccess()
-        if (access == null && gemini == null) {
+        val claude = claudeAccess()
+        if (access == null && gemini == null && claude == null) {
             mutableModels.value = emptyMap()
             return
         }
@@ -271,6 +279,7 @@ class EvaApplication :
                 listOfNotNull(
                     access?.let { runCatching { catalog.load(it) }.getOrNull() },
                     gemini?.let { runCatching { geminiCatalog.load(it) }.getOrNull() },
+                    claude?.let { runCatching { claudeCatalog.load(it) }.getOrNull() },
                 )
             mutableModels.value = ModelKind.entries.associateWith { kind -> lists.flatMap { it[kind].orEmpty() } }
         }
@@ -1067,6 +1076,9 @@ class EvaApplication :
                 if (link.isBlank() && GeminiModels.owns(settings.textModel)) {
                     val access = geminiAccess() ?: error(GEMINI_KEY_MISSING)
                     GeminiTextProvider(access, settings.textModel, settings.reasoningEffort)
+                } else if (link.isBlank() && ClaudeModels.owns(settings.textModel)) {
+                    val access = claudeAccess() ?: error(CLAUDE_KEY_MISSING)
+                    ClaudeTextProvider(access, settings.textModel, settings.reasoningEffort)
                 } else if (link.isBlank()) {
                     val access = access() ?: error("Sign in with ChatGPT, add an API key, or paste a paired host link.")
                     OpenAiResponsesProvider(access, settings.textModel, reasoningEffort = settings.reasoningEffort)
@@ -1091,6 +1103,8 @@ class EvaApplication :
                     val rtc = requireNotNull(audio as? RealtimeMediaSession) { "Gemini voice requires realtime media." }
                     val access = geminiAccess() ?: error(GEMINI_KEY_MISSING)
                     GeminiLiveProvider(access, rtc, settings.realtimeModel, settings.voiceReasoningEffort)
+                } else if (link.isBlank() && ClaudeModels.owns(settings.realtimeModel)) {
+                    error(CLAUDE_NO_VOICE)
                 } else if (link.isBlank()) {
                     val rtc = requireNotNull(audio as? RealtimeMediaSession) { "OpenAI voice requires WebRTC media." }
                     val model = settings.realtimeModel
@@ -1182,5 +1196,9 @@ class EvaApplication :
 private const val SCREEN_CONTROL_API = "Screen control requires Android 11 or newer."
 private const val VERIFY_READ_MILLIS = 20_000L
 private const val PORTAL_TOKEN_MISSING = "Provision the Portal token in EVA's Screen control settings."
+private const val CLAUDE_KEY_MISSING =
+    "The chosen text model is a Claude model. Add a Claude API key in Settings, or choose another model."
+private const val CLAUDE_NO_VOICE =
+    "Claude has no live voice API. Choose an OpenAI or Gemini voice model; Claude can still handle typed conversations."
 private const val GEMINI_KEY_MISSING =
     "The chosen model is a Gemini model. Add a Gemini API key in Settings, or choose an OpenAI model."

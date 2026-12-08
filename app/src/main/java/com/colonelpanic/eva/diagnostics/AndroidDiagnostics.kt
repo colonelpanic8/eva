@@ -131,6 +131,7 @@ class AndroidDiagnostics(
                     else -> "none"
                 },
             "geminiKey" to (app.settings.geminiApiKey() != null).toString(),
+            "claudeKey" to (app.settings.claudeApiKey() != null).toString(),
             "textModel" to app.settings.textModel,
             "realtimeModel" to app.settings.realtimeModel,
             "verboseLogging" to EvaTrace.verbose.toString(),

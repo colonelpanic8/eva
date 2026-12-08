@@ -26,6 +26,8 @@ class OpenAiSettings(
     val hasApiKey = mutableHasKey.asStateFlow()
     private val mutableHasGeminiKey = MutableStateFlow(secrets.read(GEMINI_API_KEY) != null)
     val hasGeminiApiKey = mutableHasGeminiKey.asStateFlow()
+    private val mutableHasClaudeKey = MutableStateFlow(secrets.read(CLAUDE_API_KEY) != null)
+    val hasClaudeApiKey = mutableHasClaudeKey.asStateFlow()
     private val mutableTextModel = MutableStateFlow(prefs.getString(TEXT_MODEL, null) ?: OpenAiModels.TEXT)
     private val mutableRealtimeModel = MutableStateFlow(prefs.getString(REALTIME_MODEL, null) ?: OpenAiModels.REALTIME)
     private val mutableReasoningEffort =
@@ -185,6 +187,24 @@ class OpenAiSettings(
         onChanged()
     }
 
+    fun claudeApiKey(): String? = secrets.read(CLAUDE_API_KEY)
+
+    fun saveClaudeApiKey(value: String) {
+        val trimmed = value.trim()
+        require(trimmed.length in 20..512 && trimmed.none { it.isWhitespace() }) { "That does not look like a Claude API key." }
+        secrets.write(CLAUDE_API_KEY, trimmed)
+        mutableHasClaudeKey.value = true
+        onCredentialChanged("provider/anthropic-api")
+        onChanged()
+    }
+
+    fun clearClaudeApiKey() {
+        secrets.clear(CLAUDE_API_KEY)
+        mutableHasClaudeKey.value = false
+        onCredentialChanged("provider/anthropic-api")
+        onChanged()
+    }
+
     /** The paired host link, or empty when none is stored; connecting accepts either. */
     fun hostLink(): String = secrets.read(HOST_LINK).orEmpty()
 
@@ -217,6 +237,7 @@ class OpenAiSettings(
     private companion object {
         const val API_KEY = "openai.apiKey"
         const val GEMINI_API_KEY = "gemini.apiKey"
+        const val CLAUDE_API_KEY = "anthropic.apiKey"
         const val HOST_LINK = "broker.link"
         const val REALTIME_MODEL = "openai.realtimeModel"
         const val TEXT_MODEL = "openai.textModel"

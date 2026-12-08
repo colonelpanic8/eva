@@ -415,6 +415,14 @@ private fun AccountSection(
             onClear = actions.onClearGeminiApiKey,
         )
         SecretField(
+            title = "Claude API key",
+            helper = "Choose a claude- text model below to use it. Claude Max and Ultra include monthly API credits for a Console key.",
+            label = "Claude API key",
+            saved = state.hasClaudeApiKey,
+            onSave = actions.onSaveClaudeApiKey,
+            onClear = actions.onClearClaudeApiKey,
+        )
+        SecretField(
             title = "Paired host",
             helper = "Route conversations through a host you paired",
             label = "Paired host link",

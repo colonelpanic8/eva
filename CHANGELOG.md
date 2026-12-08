@@ -7,6 +7,7 @@ All notable changes to EVA will be documented here.
 ### Added
 
 - Gemini for text and voice. Add a Gemini API key in Settings → Account and choose a `gemini-` text or voice model, such as `gemini-4-hydrogen` or `gemini-4-live`. Google AI Pro and Ultra include monthly credits for a paid key; claim them in AI Studio. A subscription sign-in is not used, because Google suspends accounts that reuse Gemini CLI or Antigravity logins in other apps.
+- Claude for typed conversations. Add a Claude API key in Settings → Account and choose a `claude-` text model, such as `claude-opus-5-5`. Claude Max and Ultra include monthly API credits: link a Claude Console organization under claude.ai Settings → Billing → API credits, then use a key from that organization. Claude has no live voice API, so voice stays on OpenAI or Gemini.
 
 ### Changed
 

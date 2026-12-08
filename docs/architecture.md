@@ -380,6 +380,18 @@ signatures survive tool calls. EVA's text efforts map to Gemini thinking levels
 (`none` and `low` to LOW, `max` to XHIGH). A model that refuses the level gets its own
 default, with a notice.
 
+Claude is reached with a Claude Console API key (`provider/anthropic-api`). Anthropic
+forbids offering claude.ai sign-in in other apps; Max and Ultra pay for the key
+through monthly API credits, claimed by linking a Console organization in the
+plan's billing settings. A `claude-` text model routes typed turns to Anthropic.
+Claude has no live voice API, so a `claude-` voice model fails with that reason.
+`ClaudeTextProvider` uses the official Java SDK's beta Messages endpoint, resends the
+conversation each turn, and keeps the session's history append-only with assistant
+turns replayed exactly as returned, so thinking-block signatures stay valid across
+tool calls. Efforts map directly (`none` to `low`) with adaptive thinking; a model
+that refuses them gets its own default, with a notice. Models that support it send
+`fallbacks: "default"`, and an answer from a fallback model is reported as a notice.
+
 `GeminiLiveProvider` speaks the Live protocol over a `RealtimeMediaController`, the
 same controller as WebRTC voice, so focus, routing, cues, and failure handling are
 shared. Its Android link (`audio/gemini/`) owns the WebSocket, 16 kHz
