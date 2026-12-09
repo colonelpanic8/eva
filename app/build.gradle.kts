@@ -30,12 +30,14 @@ val minifyRelease = (providers.gradleProperty("eva.minifyRelease").orNull ?: "fa
 
 android {
     namespace = "com.colonelpanic.eva"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) { minorApiLevel = 1 }
+    }
     buildToolsVersion = "37.0.0"
 
     defaultConfig {
         applicationId = "com.colonelpanic.eva"
-        minSdk = 23
+        minSdk = 24
         targetSdk = 37
         versionCode = providers.environmentVariable("EVA_VERSION_CODE").orNull?.toInt() ?: 1
         versionName = providers.environmentVariable("EVA_VERSION_NAME").orNull ?: "0.1.0-dev"

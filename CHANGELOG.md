@@ -11,6 +11,7 @@ All notable changes to EVA will be documented here.
 
 ### Changed
 
+- EVA now requires Android 7.0 or later. The current Compose libraries dropped Android 6.
 - Two actions for the same extension, or a fifth action while four run, no longer fail
   at once with "Extension is busy". The later one waits its turn within its own wait
   budget and runs; it is refused, with nothing submitted, only if that budget runs out
