@@ -57,7 +57,7 @@ class OpenAiLiveProvider(
             is ApiKeyAccess -> LiveProtocol.API
             is SubscriptionAccess -> LiveProtocol.CODEX
         }
-    private val model = if (protocol == LiveProtocol.CODEX && model == OpenAiModels.LIVE) OpenAiModels.LIVE_SUBSCRIPTION else model
+    private val model = if (protocol == LiveProtocol.CODEX) OpenAiModels.subscriptionLive(model) else model
 
     override suspend fun open(request: SessionOpenRequest): ConversationSession {
         var opened: OpenAiLiveSession? = null

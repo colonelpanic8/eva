@@ -962,8 +962,9 @@ GPT-Live has distinct API-key and ChatGPT subscription protocols. The subscripti
 route follows [Codex 0.162.1's call client](https://github.com/openai/codex/blob/rust-v0.162.1/codex-rs/codex-api/src/endpoint/realtime_call.rs):
 `POST /backend-api/codex/realtime/calls?intent=quicksilver&architecture=avas`,
 JSON containing `sdp` and `session`, and `OpenAI-Alpha: quicksilver=v2`.
-It uses `gpt-live-1-codex` and `cove`, not the public API's `gpt-live-1` and
-`marin`. Codex's subscription voice list excludes Marin. Passing Marin returned
+It uses the `-codex` model name and `cove`, not the public API's name and
+`marin`. Codex now defaults to `gpt-live-1.1-codex`; the 2026-10-15 run below
+used `gpt-live-1-codex`. Codex's subscription voice list excludes Marin. Passing Marin returned
 HTTP 201 followed by `Voice session access denied` on the data channel; that
 message did not establish an account entitlement problem. An SDP answer alone
 never establishes a working session: wait for `session.started`.
