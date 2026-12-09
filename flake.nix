@@ -27,7 +27,7 @@
         toolsVersion = "26.1.1";
         platformToolsVersion = "37.0.1";
         buildToolsVersions = [buildToolsVersion];
-        platformVersions = ["37"];
+        platformVersions = ["37.1"];
         includeEmulator = false;
         includeSources = false;
         includeSystemImages = false;

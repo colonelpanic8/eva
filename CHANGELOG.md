@@ -4,8 +4,14 @@ All notable changes to EVA will be documented here.
 
 ## [Unreleased]
 
+### Added
+
+- Gemini for text and voice. Add a Gemini API key in Settings → Account and choose a `gemini-` text or voice model, such as `gemini-4-hydrogen` or `gemini-4-live`. Google AI Pro and Ultra include monthly credits for a paid key; claim them in AI Studio. A subscription sign-in is not used, because Google suspends accounts that reuse Gemini CLI or Antigravity logins in other apps.
+- Claude for typed conversations. Add a Claude API key in Settings → Account and choose a `claude-` text model, such as `claude-opus-5-5`. Claude Max and Ultra include monthly API credits: link a Claude Console organization under claude.ai Settings → Billing → API credits, then use a key from that organization. Claude has no live voice API, so voice stays on OpenAI or Gemini.
+
 ### Changed
 
+- EVA now requires Android 7.0 or later. The current Compose libraries dropped Android 6.
 - Two actions for the same extension, or a fifth action while four run, no longer fail
   at once with "Extension is busy". The later one waits its turn within its own wait
   budget and runs; it is refused, with nothing submitted, only if that budget runs out

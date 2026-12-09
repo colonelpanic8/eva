@@ -21,7 +21,9 @@ require(configuredSigningValues.isEmpty() || configuredSigningValues.size == rel
 
 android {
     namespace = "com.colonelpanic.eva.wear"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) { minorApiLevel = 1 }
+    }
     buildToolsVersion = "37.0.0"
 
     defaultConfig {

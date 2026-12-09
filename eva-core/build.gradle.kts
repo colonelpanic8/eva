@@ -15,6 +15,7 @@ dependencies {
     api(libs.kotlinx.serialization.json)
     api("org.jetbrains.kotlinx:kotlinx-coroutines-core:${libs.versions.coroutines.get()}")
     api(libs.okhttp)
+    implementation(libs.anthropic)
     implementation(libs.kaml)
     implementation(libs.jgit)
     testFixturesImplementation(libs.junit)

@@ -709,6 +709,8 @@ class EvaConfigurationManager(
                 ) {
                     add(SecretReference(VoiceProviderSettings.CREDENTIAL, "xai-api-key"))
                 }
+                if (app.settings.geminiApiKey() != null) add(SecretReference(GEMINI_REF, "gemini-api-key"))
+                if (app.settings.claudeApiKey() != null) add(SecretReference(CLAUDE_REF, "anthropic-api-key"))
                 if (app.chatGpt.signedIn) add(SecretReference(CHATGPT_REF, "chatgpt-account"))
                 app.settings.hostLink().takeIf { it.isNotBlank() }?.let { link ->
                     add(SecretReference(BROKER_REF, "broker-link", BrokerEndpoint.parse(link).socketUrl))
@@ -1023,6 +1025,14 @@ class EvaConfigurationManager(
                             app.settings.apiKey() != null
                         }
 
+                        GEMINI_REF -> {
+                            app.settings.geminiApiKey() != null
+                        }
+
+                        CLAUDE_REF -> {
+                            app.settings.claudeApiKey() != null
+                        }
+
                         CHATGPT_REF -> {
                             app.chatGpt.signedIn
                         }
@@ -1213,6 +1223,8 @@ class EvaConfigurationManager(
         const val MAX_SSH_KEY_BYTES = 1 shl 20
         const val MANAGED_CHECKOUT = "configuration-git"
         const val OPENAI_REF = "provider/openai-api"
+        const val GEMINI_REF = "provider/gemini-api"
+        const val CLAUDE_REF = "provider/anthropic-api"
         const val CHATGPT_REF = "provider/chatgpt"
         const val BROKER_REF = "provider/broker"
         const val SPOTIFY_REF = "provider/spotify-account"

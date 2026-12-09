@@ -346,6 +346,8 @@ class MainActivity : ComponentActivity() {
         val hasApiKey by settings.hasApiKey.collectAsStateWithLifecycle()
         val hasXaiApiKey by eva.voiceProviders.hasApiKey.collectAsStateWithLifecycle()
         val voiceSelection by eva.voiceProviders.state.collectAsStateWithLifecycle()
+        val hasGeminiApiKey by settings.hasGeminiApiKey.collectAsStateWithLifecycle()
+        val hasClaudeApiKey by settings.hasClaudeApiKey.collectAsStateWithLifecycle()
         val hasHostLink by settings.hasHostLink.collectAsStateWithLifecycle()
         val hasPortalToken by eva.capabilities.hasPortalToken.collectAsStateWithLifecycle()
         val textModel by settings.textModelFlow.collectAsStateWithLifecycle()
@@ -461,6 +463,8 @@ class MainActivity : ComponentActivity() {
             hasApiKey = hasApiKey,
             hasXaiApiKey = hasXaiApiKey,
             voiceSelection = voiceSelection,
+            hasGeminiApiKey = hasGeminiApiKey,
+            hasClaudeApiKey = hasClaudeApiKey,
             hasHostLink = hasHostLink,
             hasPortalToken = hasPortalToken,
             textModel = textModel,
@@ -595,6 +599,16 @@ class MainActivity : ComponentActivity() {
                 onSaveApiKey = { key -> save { settings.saveApiKey(key) }.also { if (it == null) eva.refreshModels() } },
                 onClearApiKey = {
                     settings.clearApiKey()
+                    eva.refreshModels()
+                },
+                onSaveGeminiApiKey = { key -> save { settings.saveGeminiApiKey(key) }.also { if (it == null) eva.refreshModels() } },
+                onClearGeminiApiKey = {
+                    settings.clearGeminiApiKey()
+                    eva.refreshModels()
+                },
+                onSaveClaudeApiKey = { key -> save { settings.saveClaudeApiKey(key) }.also { if (it == null) eva.refreshModels() } },
+                onClearClaudeApiKey = {
+                    settings.clearClaudeApiKey()
                     eva.refreshModels()
                 },
                 onSaveHostLink = { link -> save { settings.saveHostLink(link) } },

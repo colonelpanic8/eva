@@ -41,6 +41,7 @@ import com.colonelpanic.eva.audio.RealtimeMediaSession
 import com.colonelpanic.eva.audio.VoiceSessionHost
 import com.colonelpanic.eva.audio.VoiceSessionService
 import com.colonelpanic.eva.audio.VoiceSessionStatus
+import com.colonelpanic.eva.audio.gemini.GeminiLiveMediaFactory
 import com.colonelpanic.eva.audio.webrtc.WebRtcMediaSessionFactory
 import com.colonelpanic.eva.capability.CapabilityDispatcher
 import com.colonelpanic.eva.capability.CapabilityRegistry
@@ -78,6 +79,15 @@ import com.colonelpanic.eva.messaging.MessagingBackend
 import com.colonelpanic.eva.messaging.NotificationMessages
 import com.colonelpanic.eva.providers.BrokerConversationProvider
 import com.colonelpanic.eva.providers.BrokerEndpoint
+import com.colonelpanic.eva.providers.anthropic.ClaudeAccess
+import com.colonelpanic.eva.providers.anthropic.ClaudeModelCatalog
+import com.colonelpanic.eva.providers.anthropic.ClaudeModels
+import com.colonelpanic.eva.providers.anthropic.ClaudeTextProvider
+import com.colonelpanic.eva.providers.gemini.GeminiAccess
+import com.colonelpanic.eva.providers.gemini.GeminiLiveProvider
+import com.colonelpanic.eva.providers.gemini.GeminiModelCatalog
+import com.colonelpanic.eva.providers.gemini.GeminiModels
+import com.colonelpanic.eva.providers.gemini.GeminiTextProvider
 import com.colonelpanic.eva.providers.grok.GrokVoiceProvider
 import com.colonelpanic.eva.providers.openai.ApiKeyAccess
 import com.colonelpanic.eva.providers.openai.ChatGptSignIn
@@ -152,6 +162,11 @@ class EvaApplication :
         ContactHistory(messagingStore.lastMessaged(), chosenNumbers.all(), messagingStore.phoneNumberKey())
 
     private val mediaFactory by lazy { WebRtcMediaSessionFactory(this) }
+    private val geminiMediaFactory by lazy { GeminiLiveMediaFactory(this) }
+
+    /** Media is created before the provider, so it follows the same choice: a Gemini voice model and no paired host. */
+    private fun geminiVoice(): Boolean = GeminiModels.owns(settings.realtimeModel) && settings.hostLink().isBlank()
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val voiceProviders by lazy { VoiceProviderSettings(this, configuration::onLocalChange, configuration::onCredentialChange) }
     val settings by lazy { OpenAiSettings(this, configuration::onLocalChange, configuration::onCredentialChange) }
@@ -192,6 +207,8 @@ class EvaApplication :
     private val spotifyApi by lazy { SpotifyApi(spotify::accessToken) }
     private var signInJob: Job? = null
     private val catalog = OpenAiModelCatalog()
+    private val geminiCatalog = GeminiModelCatalog()
+    private val claudeCatalog = ClaudeModelCatalog()
     private val mutableModels = MutableStateFlow<Map<ModelKind, List<String>>>(emptyMap())
 
     /** Models this account can use, empty until credentials are present and the list loads. */
@@ -244,15 +261,27 @@ class EvaApplication :
         scope.launch { prompts.action() }
     }
 
+    private fun geminiAccess(): GeminiAccess? = settings.geminiApiKey()?.let(::GeminiAccess)
+
+    private fun claudeAccess(): ClaudeAccess? = settings.claudeApiKey()?.let(::ClaudeAccess)
+
     /** Best effort: the picker still accepts a typed model name when this fails. */
     fun refreshModels() {
-        val access =
-            access() ?: run {
-                mutableModels.value = emptyMap()
-                return
-            }
+        val access = access()
+        val gemini = geminiAccess()
+        val claude = claudeAccess()
+        if (access == null && gemini == null && claude == null) {
+            mutableModels.value = emptyMap()
+            return
+        }
         scope.launch {
-            mutableModels.value = runCatching { catalog.load(access) }.getOrDefault(emptyMap())
+            val lists =
+                listOfNotNull(
+                    access?.let { runCatching { catalog.load(it) }.getOrNull() },
+                    gemini?.let { runCatching { geminiCatalog.load(it) }.getOrNull() },
+                    claude?.let { runCatching { claudeCatalog.load(it) }.getOrNull() },
+                )
+            mutableModels.value = ModelKind.entries.associateWith { kind -> lists.flatMap { it[kind].orEmpty() } }
         }
     }
 
@@ -1044,7 +1073,13 @@ class EvaApplication :
             onBackgroundAnswerDelivered = { WorkNotifications.delivered(this, it) },
             // A blank link means the phone talks to OpenAI itself; a link means the paired host bridge.
             providerFactory = { link ->
-                if (link.isBlank()) {
+                if (link.isBlank() && GeminiModels.owns(settings.textModel)) {
+                    val access = geminiAccess() ?: error(GEMINI_KEY_MISSING)
+                    GeminiTextProvider(access, settings.textModel, settings.reasoningEffort)
+                } else if (link.isBlank() && ClaudeModels.owns(settings.textModel)) {
+                    val access = claudeAccess() ?: error(CLAUDE_KEY_MISSING)
+                    ClaudeTextProvider(access, settings.textModel, settings.reasoningEffort)
+                } else if (link.isBlank()) {
                     val access = access() ?: error("Sign in with ChatGPT, add an API key, or paste a paired host link.")
                     OpenAiResponsesProvider(access, settings.textModel, reasoningEffort = settings.reasoningEffort)
                 } else {
@@ -1055,6 +1090,8 @@ class EvaApplication :
                 val selection = voiceProviders.state.value
                 if (selection.provider == "grok") {
                     AndroidPcmVoiceMedia(this, selection.grok)
+                } else if (geminiVoice()) {
+                    geminiMediaFactory.create(RealtimeMediaConfig(), geminiAccess() ?: error(GEMINI_KEY_MISSING))
                 } else {
                     mediaFactory.create(RealtimeMediaConfig())
                 }
@@ -1062,6 +1099,12 @@ class EvaApplication :
             voiceProviderFactory = { link, audio ->
                 if (audio is AndroidPcmVoiceMedia) {
                     GrokVoiceProvider(voiceProviders.requireApiKey(), audio, audio.configuration)
+                } else if (link.isBlank() && GeminiModels.owns(settings.realtimeModel)) {
+                    val rtc = requireNotNull(audio as? RealtimeMediaSession) { "Gemini voice requires realtime media." }
+                    val access = geminiAccess() ?: error(GEMINI_KEY_MISSING)
+                    GeminiLiveProvider(access, rtc, settings.realtimeModel, settings.voiceReasoningEffort)
+                } else if (link.isBlank() && ClaudeModels.owns(settings.realtimeModel)) {
+                    error(CLAUDE_NO_VOICE)
                 } else if (link.isBlank()) {
                     val rtc = requireNotNull(audio as? RealtimeMediaSession) { "OpenAI voice requires WebRTC media." }
                     val model = settings.realtimeModel
@@ -1153,3 +1196,9 @@ class EvaApplication :
 private const val SCREEN_CONTROL_API = "Screen control requires Android 11 or newer."
 private const val VERIFY_READ_MILLIS = 20_000L
 private const val PORTAL_TOKEN_MISSING = "Provision the Portal token in EVA's Screen control settings."
+private const val CLAUDE_KEY_MISSING =
+    "The chosen text model is a Claude model. Add a Claude API key in Settings, or choose another model."
+private const val CLAUDE_NO_VOICE =
+    "Claude has no live voice API. Choose an OpenAI or Gemini voice model; Claude can still handle typed conversations."
+private const val GEMINI_KEY_MISSING =
+    "The chosen model is a Gemini model. Add a Gemini API key in Settings, or choose an OpenAI model."

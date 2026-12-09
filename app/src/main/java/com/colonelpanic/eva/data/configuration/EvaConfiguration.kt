@@ -1338,6 +1338,8 @@ object EvaConfigurationCodec {
         mapOf(
             "provider/openai-api" to "openai-api-key",
             "provider/xai-api" to "xai-api-key",
+            "provider/gemini-api" to "gemini-api-key",
+            "provider/anthropic-api" to "anthropic-api-key",
             "provider/chatgpt" to "chatgpt-account",
             "provider/broker" to "broker-link",
             "provider/spotify-account" to "spotify-account",
