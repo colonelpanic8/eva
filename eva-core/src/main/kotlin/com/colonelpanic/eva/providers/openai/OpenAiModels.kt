@@ -15,10 +15,13 @@ object OpenAiModels {
     /** Speech-to-speech model for direct WebRTC sessions. */
     const val REALTIME = "gpt-realtime-2.1"
 
-    const val LIVE = "gpt-live-1"
-    const val LIVE_SUBSCRIPTION = "gpt-live-1-codex"
+    const val LIVE = "gpt-live-1.1"
+    const val LIVE_SUBSCRIPTION = "gpt-live-1.1-codex"
 
-    fun isLive(model: String): Boolean = model == LIVE || model.startsWith("$LIVE-")
+    fun isLive(model: String): Boolean = model.startsWith("gpt-live-")
+
+    /** ChatGPT sign-in serves each public Live model under a `-codex` name. */
+    fun subscriptionLive(model: String): String = if (model.endsWith("-codex")) model else "$model-codex"
 
     fun callModel(voiceModel: String): String = if (isLive(voiceModel)) REALTIME else voiceModel
 

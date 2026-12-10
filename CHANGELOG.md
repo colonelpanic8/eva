@@ -4,6 +4,17 @@ All notable changes to EVA will be documented here.
 
 ## [Unreleased]
 
+### Added
+
+- GPT-Live 1.1, OpenAI's newer voice model, is now the GPT-Live entry in the voice
+  model picker. ChatGPT sign-in uses `gpt-live-1.1-codex` and an API key uses
+  `gpt-live-1.1`. A saved `gpt-live-1` choice keeps working.
+
+### Fixed
+
+- Choosing any GPT-Live model other than `gpt-live-1` sent it to the Realtime API,
+  which does not serve Live models, so the call failed.
+
 ## [0.73.0] - 2026-12-09
 
 ### Added
