@@ -4,6 +4,8 @@ All notable changes to EVA will be documented here.
 
 ## [Unreleased]
 
+## [0.74.0] - 2026-12-09
+
 ### Added
 
 - GPT-Live 1.1, OpenAI's newer voice model, is now the GPT-Live entry in the voice
