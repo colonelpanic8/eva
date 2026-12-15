@@ -195,48 +195,48 @@ internal class WebRtcPeerLink(
         if (!closed.get()) eventChannel.trySend(event)
     }
 
-    private suspend fun createDescription(start: (SdpObserver) -> Unit): SessionDescription =
-        suspendCancellableCoroutine { continuation ->
-            start(
-                object : SdpObserver {
-                    override fun onCreateSuccess(description: SessionDescription) {
-                        continuation.resume(description)
-                    }
-
-                    override fun onSetSuccess() = Unit
-
-                    override fun onCreateFailure(error: String?) {
-                        continuation.resumeWithException(IllegalStateException(error ?: "Offer creation failed."))
-                    }
-
-                    override fun onSetFailure(error: String?) = Unit
-                },
-            )
-        }
-
-    private suspend fun applyDescription(start: (SdpObserver) -> Unit) {
-        suspendCancellableCoroutine { continuation ->
-            start(
-                object : SdpObserver {
-                    override fun onCreateSuccess(description: SessionDescription) = Unit
-
-                    override fun onSetSuccess() {
-                        continuation.resume(Unit)
-                    }
-
-                    override fun onCreateFailure(error: String?) = Unit
-
-                    override fun onSetFailure(error: String?) {
-                        continuation.resumeWithException(IllegalStateException(error ?: "Session description was rejected."))
-                    }
-                },
-            )
-        }
-    }
-
     private companion object {
         const val LOCAL_TRACK_ID = "eva-audio"
         const val STREAM_ID = "eva"
         const val EVENTS_CHANNEL = "oai-events"
+    }
+}
+
+internal suspend fun createDescription(start: (SdpObserver) -> Unit): SessionDescription =
+    suspendCancellableCoroutine { continuation ->
+        start(
+            object : SdpObserver {
+                override fun onCreateSuccess(description: SessionDescription) {
+                    continuation.resume(description)
+                }
+
+                override fun onSetSuccess() = Unit
+
+                override fun onCreateFailure(error: String?) {
+                    continuation.resumeWithException(IllegalStateException(error ?: "Offer creation failed."))
+                }
+
+                override fun onSetFailure(error: String?) = Unit
+            },
+        )
+    }
+
+internal suspend fun applyDescription(start: (SdpObserver) -> Unit) {
+    suspendCancellableCoroutine { continuation ->
+        start(
+            object : SdpObserver {
+                override fun onCreateSuccess(description: SessionDescription) = Unit
+
+                override fun onSetSuccess() {
+                    continuation.resume(Unit)
+                }
+
+                override fun onCreateFailure(error: String?) = Unit
+
+                override fun onSetFailure(error: String?) {
+                    continuation.resumeWithException(IllegalStateException(error ?: "Session description was rejected."))
+                }
+            },
+        )
     }
 }

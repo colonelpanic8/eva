@@ -4,6 +4,18 @@ All notable changes to EVA will be documented here.
 
 ## [Unreleased]
 
+### Added
+
+- Skydive streams the unlocked Android screen to an experimental ChatGPT
+  subscription service. Ask it to navigate and operate the phone through
+  Shizuku or Portal from the disconnected conversation screen. Return to
+  EVA to pause or steer the task, or stop it from the notification.
+- **Settings → Screen control → Skydive reasoning effort** chooses how long
+  Skydive thinks before each input, from `none` to `high`.
+- Skydive can draw outlines and labels over the shared app on Android 8 or
+  later. Enable EVA's display-over-other-apps permission under Screen control.
+  Touches pass through the overlay to the app underneath.
+
 ## [0.74.0] - 2026-12-09
 
 ### Added

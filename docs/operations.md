@@ -4,7 +4,7 @@
 
 Run project commands through `direnv exec . <command>` or
 `nix develop .#android --command <command>`. The supported baseline is JDK 17,
-Android SDK 37, Gradle 9.9.3, AGP 9.5.3, and Kotlin 2.5.0. AGP supplies built-in
+Android SDK 37, Gradle 9.9.4, AGP 9.5.3, and Kotlin 2.5.0. AGP supplies built-in
 Kotlin; do not add `kotlin-android`. Minimum phone SDK is 23; the Wear OS companion requires API 34 (Wear OS 5).
 
 ```sh
@@ -521,6 +521,112 @@ not evidence of Android foreground eligibility or OEM background behavior.
   the last task and its journal writes finish, and that restarting after process death reports interruption
   without replaying any action.
 
+### Skydive phone control
+
+Use **Skydive** on a disconnected, idle conversation. Sign in with ChatGPT
+and enable **Settings → Screen control** with at least one ready backend.
+For Shizuku, authorize EVA in the Shizuku manager. For Portal, configure its
+local token and accessibility service. Allow notifications for the background
+stop button. Keep the phone unlocked. Bring the desired app to the front,
+switch to EVA, select Skydive and send a task. The prior app is visible once
+EVA moves to the background. Returning to EVA pauses capture and input. Send
+a correction to resume, switch back to the target app or tap **Stop**.
+Use **Stop Skydive** if the service goes idle. The task can see anything
+visible on the shared screen, including notifications, and can change other
+apps. Start with a reversible task.
+
+To let Skydive point out a control, open **Settings → Screen control →
+Overlay permission** and allow EVA to display over other apps. Ask for a
+label or outline. The annotation stays visible during the task and clears
+when you return to EVA or stop sharing. An app or Android can hide overlays
+on protected screens. Without the overlay grant, phone control works as before.
+
+**Settings → Screen control → Skydive reasoning effort** sets
+`capabilities.deviceTask.skydiveEffort`. `none` and `xlow` act fastest and
+make more mistakes. The 2048 recording used `none`.
+
+The service is experimental and subscription-only. An HTTP 401 calls for a
+fresh sign-in. HTTP 403 can mean that the account lacks access. A result
+marked done is the model's report. Check important outcomes in the app.
+An interruption or a missing input receipt is never a reason to replay a
+mutation automatically.
+
+The Android tests below use the debug and instrumentation APKs. Select a
+dedicated, disposable emulator with `EVA_SERIAL`. A saved ChatGPT sign-in or
+the in-memory [subscription bridge](#gpt-live-subscription-access) can provide
+the test account. With the bridge, add `-e credentialPort "$port"` to the
+instrumentation arguments for each live run. Never pass a token as an argument.
+
+```sh
+direnv exec . ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
+adb -s "$EVA_SERIAL" install -r app/build/outputs/apk/debug/app-debug.apk
+adb -s "$EVA_SERIAL" install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+skydive_test() {
+  local method="$1"
+  shift
+  adb -s "$EVA_SERIAL" shell am instrument -w \
+    -e class "com.colonelpanic.eva.devicecontrol.skydive.NativeSkydiveTest#$method" "$@" \
+    com.colonelpanic.eva.debug.test/androidx.test.runner.AndroidJUnitRunner
+}
+skydive_test androidOfferHasSilentAudioSendOnlyAvcAndData
+skydive_test liveSkydiveFindsTwoSuccessiveTargetsOnSyntheticPhone -e evaLiveSkydive true
+skydive_test liveCorrectionChangesTheSecondTargetAfterPausing -e evaLiveSkydive true
+```
+
+The first test is offline. The two live tests draw their own screens and
+simulate taps. For the remaining tests, use an empty test emulator, complete
+EVA Debug's initial permission prompts, allow notifications and configure the
+backend under test. The offline notification test requires a signed-out app.
+It uses an empty account to exercise the composer, holds the device lease to
+keep the task queued and removes that account on exit.
+
+The **real input** tests require the
+[cross-app fixture](../experiments/device-control/README.md). They check the
+foreground app and restrict taps to the target control. The typing test also
+allows the requested sample text while the fixture's field has focus. Portal's
+local test token is read into memory with instrumentation shell access.
+
+```sh
+skydive_test stopFromNotificationCancelsBeforeSharingOnDedicatedEmulator -e evaSkydiveFixture true
+direnv exec . ./gradlew -p experiments/device-control :fixture:assembleDebug
+adb -s "$EVA_SERIAL" install -r experiments/device-control/fixture/build/outputs/apk/debug/fixture-debug.apk
+for test in ShizukuCounter PortalCounter ShizukuTyping; do
+  adb -s "$EVA_SERIAL" shell am start -S -W -n com.colonelpanic.eva.devicefixture/.FixtureActivity
+  skydive_test "live${test}OnDedicatedEmulator" -e evaLiveSkydive true -e evaSkydiveFixture true
+done
+```
+
+With Portal and the overlay grant ready, run
+`liveInkAndTouchThroughOnDedicatedEmulator` with both live test flags.
+Start the cross-app fixture with its counter at zero. The test verifies
+that Skydive draws a label and outline, an independent tap reaches the
+underlying button, and a correction updates the label in the same session.
+
+To verify the complete flow, open the Android Settings home screen on the
+disposable emulator with Dark theme off. Enable Portal and run
+`liveDarkThemeFromComposerOnDedicatedEmulator` with both live test flags
+and the subscription bridge's `credentialPort`. The test submits the
+request through EVA's composer, waits for its action receipt, and reads
+Android's night mode independently. It removes the temporary sign-in afterward.
+The recorded run took 8.40 s from tapping Send to the saved completion
+receipt. It used Portal to scroll through Settings, open Display & touch and
+turn on Dark theme. Android reported `Night mode: yes`. A later run on the
+same emulator, after the wheel direction was corrected, took 11.51 s with one
+wheel scroll, a Back and three taps.
+
+On 2026-12-14, an API 36 x86_64 emulator with microphone access denied
+reached two synthetic targets at 2.04 s and 2.67 s and finished in 3.34 s.
+The paused correction test finished in 4.26 s. On the separate Android
+fixture, Shizuku incremented the counter once (3.59 s) and focused and typed
+the requested word into a field (4.13 s). After fixing a repeated tap during
+slow screenshot capture, Portal 0.7.25 incremented the counter exactly once
+in five consecutive runs (3.67–4.21 s). Each fixture test read back the
+result from Android. Times run from agent start through the model's completion
+report, excluding test setup. The notification test launched a sample task
+from the composer and stopped it before any screen input. These checks do
+not establish physical-device latency, arbitrary task accuracy, or a guarantee
+that the model always ends a session.
+
 ### Device-control parity
 
 The backend acceptance test is
@@ -716,6 +822,7 @@ capabilities:
     credential: device/portal
     model: gpt-6-sol
     reasoningEffort: low
+    skydiveEffort: low
     maxScreens: 6
     historyLines: 30
 ```

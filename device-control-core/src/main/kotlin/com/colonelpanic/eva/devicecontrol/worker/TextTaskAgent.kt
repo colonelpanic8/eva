@@ -4,7 +4,6 @@ import com.colonelpanic.eva.devicecontrol.DeviceBackend
 import com.colonelpanic.eva.devicecontrol.PreferredDeviceBackend
 import com.colonelpanic.eva.devicecontrol.SecretValues
 import com.colonelpanic.eva.devicecontrol.StepTiming
-import com.colonelpanic.eva.devicecontrol.TaskAgent
 import com.colonelpanic.eva.devicecontrol.TaskPhase
 import com.colonelpanic.eva.devicecontrol.TaskProgress
 import com.colonelpanic.eva.devicecontrol.TaskResult
@@ -50,7 +49,7 @@ class TextTaskAgent(
     private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
     /** Handles the owning conversation received; set_text types their values without the worker seeing them. */
     private val secrets: SecretValues = SecretValues.NONE,
-) : TaskAgent {
+) : ReportingTaskAgent {
     private val control = Any()
     private val mailbox = Channel<Unit>(Channel.CONFLATED)
     private val revisions = mutableListOf<String>()
@@ -59,10 +58,10 @@ class TextTaskAgent(
     private var started = false
     private var pending: Job? = null
     private var paused = false
-    val revision: Long get() = synchronized(control) { revisionNumber }
-    val isStopped: Boolean get() = synchronized(control) { stopped }
-    val steps = mutableListOf<WorkerStep>()
-    var effects = 0
+    override val revision: Long get() = synchronized(control) { revisionNumber }
+    override val isStopped: Boolean get() = synchronized(control) { stopped }
+    override val steps = mutableListOf<WorkerStep>()
+    override var effects = 0
         private set
     private var uncertain = false
 
@@ -641,20 +640,3 @@ class TextTaskAgent(
         private const val QUOTED_CHARS = 120
     }
 }
-
-data class WorkerStep(
-    val step: Int,
-    val revision: Long,
-    val kind: String,
-    val result: String,
-    val timing: StepTiming,
-    val callId: String? = null,
-    val responseId: String? = null,
-    val outputItemId: String? = null,
-    /** The call in words, with password text redacted and secrets named only by label. */
-    val detail: String = kind,
-    /** Why the worker said it made the call. */
-    val intent: String? = null,
-    /** The backend serving the task when the step ran, once one has read the screen. */
-    val backend: String? = null,
-)

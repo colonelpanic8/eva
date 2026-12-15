@@ -17,6 +17,8 @@ data class DictationTarget(
     val questionId: String? = null,
     /** Show the conversation once the work is accepted, rather than staying where the user is. */
     val openConversation: Boolean = true,
+    val skydive: Boolean = false,
+    val skydiveTurnId: String? = null,
 )
 
 sealed interface DictationResult {

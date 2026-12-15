@@ -255,36 +255,39 @@ class NativeVoiceLiveTest {
             }
         }
     }
+}
 
-    private fun subscriptionAccess(
-        args: Bundle,
-        application: EvaApplication,
-    ): SubscriptionAccess {
-        val port = args.getString("credentialPort")?.toInt()
-        if (port == null) {
-            check(application.chatGpt.signedIn) { "The debug app needs a ChatGPT sign-in for this test." }
-            return SubscriptionAccess(application.chatGpt, application.clientVersion.orEmpty())
-        }
-        require(Build.MODEL.startsWith("sdk_gphone")) { "The runtime credential bridge is emulator-only." }
-        val credentials =
-            OkHttpClient().newCall(Request.Builder().url("http://127.0.0.1:$port/credentials").build()).execute().use {
-                check(it.isSuccessful) { "The runtime credential bridge rejected the request." }
-                Json
-                    .parseToJsonElement(it.body.string())
-                    .jsonObject
-                    .getValue("tokens")
-                    .jsonObject
-            }
-        val tokens =
-            ChatGptTokens(
-                "",
-                credentials.getValue("access_token").jsonPrimitive.content,
-                "",
-                credentials.getValue("account_id").jsonPrimitive.content,
-                null,
-                null,
-                0,
-            )
-        return SubscriptionAccess({ tokens }, application.clientVersion.orEmpty())
+internal fun subscriptionAccess(
+    args: Bundle,
+    application: EvaApplication,
+): SubscriptionAccess {
+    val port = args.getString("credentialPort")?.toInt()
+    if (port == null) {
+        check(application.chatGpt.signedIn) { "The debug app needs a ChatGPT sign-in for this test." }
+        return SubscriptionAccess(application.chatGpt, application.clientVersion.orEmpty())
     }
+    val tokens = loadSubscriptionTokens(port)
+    return SubscriptionAccess({ tokens }, application.clientVersion.orEmpty())
+}
+
+internal fun loadSubscriptionTokens(port: Int): ChatGptTokens {
+    require(Build.MODEL.startsWith("sdk_gphone")) { "The runtime credential bridge is emulator-only." }
+    val credentials =
+        OkHttpClient().newCall(Request.Builder().url("http://127.0.0.1:$port/credentials").build()).execute().use {
+            check(it.isSuccessful) { "The runtime credential bridge rejected the request." }
+            Json
+                .parseToJsonElement(it.body.string())
+                .jsonObject
+                .getValue("tokens")
+                .jsonObject
+        }
+    return ChatGptTokens(
+        "",
+        credentials.getValue("access_token").jsonPrimitive.content,
+        "",
+        credentials.getValue("account_id").jsonPrimitive.content,
+        null,
+        null,
+        0,
+    )
 }

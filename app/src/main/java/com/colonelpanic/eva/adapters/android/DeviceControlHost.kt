@@ -39,7 +39,7 @@ class DeviceControlHost(
             .daemon(false)
             .processNameSuffix("device_control")
             .tag("eva-device-control")
-            .version(4)
+            .version(5)
 
     private val permissionListener =
         rikka.shizuku.Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
@@ -163,6 +163,16 @@ class DeviceControlHost(
     ): ByteArray {
         val helper = withContext(Dispatchers.Main.immediate) { requireService() }
         return withContext(Dispatchers.IO) { read(helper.screenshot(timeoutMillis), maxBytes, "The screenshot") }
+    }
+
+    internal suspend fun videoFrame(): com.colonelpanic.eva.devicecontrol.skydive.ScreenFrame {
+        val helper = withContext(Dispatchers.Main.immediate) { requireService() }
+        return withContext(Dispatchers.IO) {
+            val size = IntArray(2)
+            val bitmap = helper.videoFrame(size, 15_000L)
+            com.colonelpanic.eva.devicecontrol.skydive
+                .ScreenFrame(bitmap, size[0], size[1])
+        }
     }
 
     private fun read(

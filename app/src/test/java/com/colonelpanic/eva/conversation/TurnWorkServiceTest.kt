@@ -38,6 +38,14 @@ class TurnWorkServiceTest {
         val limits = mutableListOf<String>()
         var coverage = WorkCoverage.NONE
         var stopped = false
+        var stoppedTask: String? = null
+        var tasks = emptyList<TaskSnapshot>()
+
+        override fun workTasks() = tasks
+
+        override fun stopWork(taskId: String) {
+            stoppedTask = taskId
+        }
 
         override fun workCoverageLimited(reason: String) {
             limits += reason
@@ -261,6 +269,62 @@ class TurnWorkServiceTest {
             controller.get().onStartCommand(shadowOf(notification.actions.single().actionIntent).savedIntent, 0, 1)
             assertTrue(host.stopped)
             assertEquals(WorkCoverage.LONG_RUNNING, host.coverage)
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    @Test
+    fun `Skydive shows immediate screen sharing controls that stop only the displayed task`() {
+        val host = RuntimeEnvironment.getApplication() as WorkApplication
+        val task =
+            TaskSnapshot(
+                "conversation",
+                "Phone",
+                "screen",
+                "private goal",
+                TaskKind.SKYDIVE,
+                TaskState.WORKING,
+                0,
+                0,
+                1,
+                "Skydive",
+                "DISPATCHING",
+                true,
+                WorkCoverage.LONG_RUNNING,
+            )
+        val queued = task.copy(taskId = "other", state = TaskState.WAITING_FOR_DEVICE, holdsDeviceLease = false)
+        val controller = Robolectric.buildService(TurnWorkService::class.java).create()
+        try {
+            controller.get().onStartCommand(null, 0, 1)
+            host.tasks = listOf(queued, task)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+            val manager = shadowOf(host.getSystemService(NotificationManager::class.java))
+            val notification = manager.getNotification(WORK_NOTIFICATION_ID)
+            val details = notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString()
+            assertTrue(details.contains("Sharing your screen with OpenAI"))
+            assertFalse(details.contains("private goal"))
+            host.tasks = listOf(task.copy(state = TaskState.ON_HOLD))
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+            val paused =
+                manager
+                    .getNotification(WORK_NOTIFICATION_ID)
+                    .extras
+                    .getCharSequence(Notification.EXTRA_TEXT)
+                    .toString()
+            assertTrue(paused.contains("Sharing paused"))
+            assertEquals("conversation", shadowOf(notification.contentIntent).savedIntent.getStringExtra(WorkNotifications.EXTRA_THREAD_ID))
+            val stop = notification.actions.single()
+            assertEquals("Stop Skydive", stop.title)
+            controller.get().onStartCommand(shadowOf(stop.actionIntent).savedIntent, 0, 2)
+            assertEquals("screen", host.stoppedTask)
+            assertFalse(host.stopped)
+            host.tasks = emptyList()
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+            assertEquals(
+                "EVA background work ready",
+                manager.getNotification(WORK_NOTIFICATION_ID).extras.getCharSequence(Notification.EXTRA_TITLE),
+            )
         } finally {
             controller.destroy()
         }

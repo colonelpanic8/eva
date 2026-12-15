@@ -12,6 +12,7 @@ enum class InitiatorKind(
 ) {
     USER_SPEECH("user_speech", "user speech"),
     USER_TYPED("user_typed", "typed request"),
+    SKYDIVE("skydive", "Skydive phone control"),
     TEXT_AGENT("text_agent", "text agent"),
     CALL_AGENT("call_agent", "call agent"),
     DEVICE_TASK_WORKER("device_task_worker", "device task worker"),

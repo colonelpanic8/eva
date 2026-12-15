@@ -43,7 +43,7 @@ internal fun connectPrompt(
 }
 
 /**
- * The connection affordance, docked above the composer. Disconnected it offers the two
+ * The connection affordance, docked above the composer. Disconnected it offers the
  * ways in; otherwise it reports the live session and offers the way out.
  */
 @Composable
@@ -60,6 +60,7 @@ internal fun ConnectBar(
     onDismissDenial: () -> Unit,
     modifier: Modifier = Modifier,
     hasVoiceCredential: Boolean = hasCredential,
+    onSkydive: (() -> Unit)? = null,
 ) {
     Column(
         modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
@@ -77,6 +78,7 @@ internal fun ConnectBar(
                     Button(onClick = onVoice, enabled = voicePrompt.canConnect) { Text("Start voice") }
                     OutlinedButton(onClick = onAssistant, enabled = voicePrompt.canConnect && assistantEnabled) { Text("Ask once") }
                     OutlinedButton(onClick = onConnect, enabled = prompt.canConnect) { Text("Connect for text") }
+                    if (onSkydive != null) OutlinedButton(onClick = onSkydive) { Text("Skydive") }
                 }
                 (
                     if (!hasCredential &&

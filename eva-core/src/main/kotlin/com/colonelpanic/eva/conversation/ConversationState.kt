@@ -20,6 +20,8 @@ data class ConversationState(
     /** Typed input not yet taken by the running request, sent once it can be, oldest first. */
     val waitingInputs: List<String> = emptyList(),
     val deviceTaskActive: Boolean = false,
+    /** Includes a Skydive task waiting for the device lease. Corrections target this exact turn. */
+    val skydiveTurnId: String? = null,
     /** The shown thread's running device task phase or step note; cleared when the task ends. */
     val deviceTaskProgress: String? = null,
     val isLoading: Boolean = true,

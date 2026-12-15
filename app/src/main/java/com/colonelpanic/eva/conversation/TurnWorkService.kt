@@ -32,13 +32,15 @@ interface TurnWorkHost {
     fun workCoverageLimited(reason: String) {}
 
     fun stopAllWork() {}
+
+    fun stopWork(taskId: String) {}
 }
 
 class TurnWorkService : Service() {
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
     private var coverage = WorkCoverage.NONE
     private var postedId = NOTIFICATION_ID
-    private var postedText: Pair<String, String>? = null
+    private var postedText: WorkNotifications.Content? = null
     private var promotedAt = 0L
     private val updateNotification =
         object : Runnable {
@@ -64,6 +66,7 @@ class TurnWorkService : Service() {
         if (intent?.action == UPGRADE && coverage == WorkCoverage.SHORT_SERVICE) tryPromote(WorkCoverage.LONG_RUNNING)
         promotion.value = coverage
         if (intent?.action == STOP_ALL) host?.stopAllWork()
+        if (intent?.action == STOP_TASK) intent.getStringExtra("taskId")?.let { host?.stopWork(it) }
         if (gate.foregrounded()) stopCoverage()
         handler.removeCallbacks(updateNotification)
         if (coverage != WorkCoverage.NONE) handler.post(updateNotification)
@@ -75,18 +78,22 @@ class TurnWorkService : Service() {
      * Android keeps a shared ID posted while any foreground service of the app still uses it.
      */
     private fun refreshNotification() {
-        val voice = VoiceSessionService.shown
+        val text = WorkNotifications.runningText(host?.workTasks().orEmpty(), coverage)
+        val voice = VoiceSessionService.shown.takeIf { text.skydive == null }
         if (voice != null) {
             if (postedId != VoiceSessionService.NOTIFICATION_ID) runCatching { bind(VoiceSessionService.NOTIFICATION_ID, voice, coverage) }
             return
         }
-        val text = WorkNotifications.runningText(host?.workTasks().orEmpty(), coverage)
         if (postedId != NOTIFICATION_ID) {
             runCatching {
                 bind(NOTIFICATION_ID, WorkNotifications.running(this, text), coverage)
                 postedText = text
             }
-        } else if (text != postedText && android.os.SystemClock.elapsedRealtime() - promotedAt >= DEFERRED_DISPLAY_MILLIS) {
+        } else if (text != postedText && (
+                text.skydive != null || postedText?.skydive != null ||
+                    android.os.SystemClock.elapsedRealtime() - promotedAt >= DEFERRED_DISPLAY_MILLIS
+            )
+        ) {
             runCatching { getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, WorkNotifications.running(this, text)) }
             postedText = text
         }
@@ -123,8 +130,8 @@ class TurnWorkService : Service() {
     }
 
     private fun tryPromote(mode: WorkCoverage): Boolean {
-        val voice = VoiceSessionService.shown
         val text = WorkNotifications.runningText(host?.workTasks().orEmpty(), mode)
+        val voice = VoiceSessionService.shown.takeIf { text.skydive == null }
         try {
             if (voice != null) {
                 bind(VoiceSessionService.NOTIFICATION_ID, voice, mode)
@@ -205,6 +212,7 @@ class TurnWorkService : Service() {
             "Android refused long-running coverage. Background work has only about three minutes from service promotion."
         internal const val UPGRADE = "com.colonelpanic.eva.UPGRADE_WORK"
         internal const val STOP_ALL = "com.colonelpanic.eva.STOP_ALL_WORK"
+        internal const val STOP_TASK = "com.colonelpanic.eva.STOP_TASK"
         private const val NOTIFICATION_ID = 42
 
         /** A notify() inside Android's deferral window would show the notification early. */
@@ -320,16 +328,35 @@ object WorkNotifications {
         coverage: WorkCoverage,
     ): Notification = running(context, runningText(tasks, coverage))
 
-    /** Title and details; the notification is reposted only when these change. */
+    data class Content(
+        val title: String,
+        val details: String,
+        val skydive: String? = null,
+        val threadId: String? = null,
+    )
+
+    /** A live screen session needs an immediately reachable, task-specific stop. */
     fun runningText(
         tasks: List<TaskSnapshot>,
         coverage: WorkCoverage,
-    ): Pair<String, String> {
+    ): Content {
+        tasks.filter { it.kind == TaskKind.SKYDIVE }.maxByOrNull { it.holdsDeviceLease }?.let { task ->
+            val details =
+                when (task.state) {
+                    TaskState.WAITING_FOR_DEVICE -> "Waiting for screen control"
+                    TaskState.CONNECTING -> "Connecting to OpenAI for screen control…"
+                    TaskState.ON_HOLD -> "Sharing paused while EVA is open."
+                    TaskState.STOPPING, TaskState.RELEASING_DEVICE -> "Stopping screen control…"
+                    else -> "Sharing your screen with OpenAI. Tap to steer the task."
+                }
+            val limit = if (coverage == WorkCoverage.SHORT_SERVICE) " ${TurnWorkService.SHORT_LIMIT}" else ""
+            return Content("Skydive · Phone control", details + limit, task.taskId, task.threadId)
+        }
         tasks.flatMap { it.questions }.filter { it.waiting }.minByOrNull { it.order }?.let { asking ->
-            return "EVA needs your answer" to asking.question
+            return Content("EVA needs your answer", asking.question)
         }
         tasks.firstOrNull { it.question != null }?.let { asking ->
-            return "EVA needs your answer" to asking.question.orEmpty()
+            return Content("EVA needs your answer", asking.question.orEmpty())
         }
         val top = tasks.firstOrNull { it.looksStuck } ?: tasks.firstOrNull()
         val elapsed = top?.let { ((System.currentTimeMillis() - it.startedAt).coerceAtLeast(0) / 60_000) } ?: 0
@@ -345,14 +372,19 @@ object WorkNotifications {
                 1 -> "EVA is working on 1 task"
                 else -> "EVA is working on ${tasks.size} tasks"
             }
-        return title to details
+        return Content(title, details)
     }
 
     fun running(
         context: Context,
-        text: Pair<String, String>,
+        text: Content,
     ): Notification {
-        val (title, details) = text
+        val (title, details, skydive, threadId) = text
+        val stop =
+            Intent(context, TurnWorkService::class.java).apply {
+                action = if (skydive == null) TurnWorkService.STOP_ALL else TurnWorkService.STOP_TASK
+                if (skydive != null) putExtra("taskId", skydive)
+            }
         return NotificationCompat
             .Builder(context, WORK_CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_eva)
@@ -362,16 +394,16 @@ object WorkNotifications {
             .setOngoing(true)
             .setSilent(true)
             .setShowWhen(false)
-            .setContentIntent(open(context, null))
-            // Android holds a deferred notification back about ten seconds, so sub-second work never flashes it.
-            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_DEFERRED)
-            .addAction(
+            .setContentIntent(open(context, threadId))
+            .setForegroundServiceBehavior(
+                if (skydive == null) NotificationCompat.FOREGROUND_SERVICE_DEFERRED else NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE,
+            ).addAction(
                 0,
-                "Stop background work",
+                if (skydive == null) "Stop background work" else "Stop Skydive",
                 PendingIntent.getService(
                     context,
-                    0,
-                    Intent(context, TurnWorkService::class.java).setAction(TurnWorkService.STOP_ALL),
+                    skydive?.hashCode() ?: 0,
+                    stop,
                     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
                 ),
             ).setPriority(NotificationCompat.PRIORITY_LOW)

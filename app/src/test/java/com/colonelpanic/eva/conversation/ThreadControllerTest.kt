@@ -23,6 +23,11 @@ import com.colonelpanic.eva.conversation.prompt.PromptConfigException
 import com.colonelpanic.eva.conversation.prompt.PromptDefaults
 import com.colonelpanic.eva.conversation.prompt.VoiceCallMode
 import com.colonelpanic.eva.conversation.prompt.Wording
+import com.colonelpanic.eva.devicecontrol.DeviceTaskCoordinator
+import com.colonelpanic.eva.devicecontrol.portal.PortalCommand
+import com.colonelpanic.eva.devicecontrol.skydive.SkydiveDisplay
+import com.colonelpanic.eva.devicecontrol.skydive.SkydiveSession
+import com.colonelpanic.eva.devicecontrol.skydive.SkydiveTaskAgent
 import com.colonelpanic.eva.providers.CallIdentity
 import com.colonelpanic.eva.providers.ConversationInput
 import com.colonelpanic.eva.providers.ConversationProvider
@@ -159,6 +164,160 @@ class ThreadControllerTest {
         secrets = secrets,
         confirmations = confirmations,
     )
+
+    private class ScreenSession : SkydiveSession {
+        override val backend = "fixture"
+        override val events = Channel<String>(Channel.UNLIMITED)
+        val sent = mutableListOf<String>()
+        var closed = false
+        var goal: String? = null
+
+        override suspend fun connect(goal: String): SkydiveDisplay {
+            this.goal = goal
+            return SkydiveDisplay(640, 1152, 1080, 1920)
+        }
+
+        override suspend fun stream(): Nothing = kotlinx.coroutines.awaitCancellation()
+
+        override fun send(event: String) = sent.add(event)
+
+        override fun moveCursor(
+            x: Int,
+            y: Int,
+        ) = Unit
+
+        override suspend fun perform(command: PortalCommand) = error("No phone input expected")
+
+        override suspend fun close() {
+            closed = true
+        }
+    }
+
+    @Test
+    fun `Skydive admits one screen action without an assistant and only the owning turn takes corrections`() =
+        runTest {
+            val peer = ScreenSession()
+            val coordinator = DeviceTaskCoordinator(createSkydive = { SkydiveTaskAgent(peer) }) { error("No text worker") }
+            val registry = CapabilityRegistry(mapOf(CapabilityRegistry.DEVICE_TASK to coordinator), BundledCapabilities.definitions)
+            var coverage = 0
+            var accepted = 0
+            val controller =
+                controller(
+                    FakeProvider(),
+                    registry,
+                    deviceTasks = coordinator,
+                    accepted = { coverage++ },
+                    textProvider = { error("No text provider") },
+                    backgroundFactory = { error("No background provider") },
+                    media = { error("No microphone") },
+                )
+            runCurrent()
+            controller.submitSkydive("Show the clock", controller.state.value.threadId) { accepted++ }
+            runCurrent()
+            val task = controller.taskSnapshots.value.single()
+            assertEquals(TaskKind.SKYDIVE, task.kind)
+            assertTrue(task.holdsDeviceLease)
+            assertEquals(task.taskId, controller.state.value.skydiveTurnId)
+            assertEquals(1, coverage)
+            assertEquals("Show the clock", peer.goal)
+            assertEquals(ProviderStatus.DISCONNECTED, controller.state.value.providerStatus)
+            controller.submitSkydive("Wrong correction", task.threadId, "old") { accepted++ }
+            controller.submitSkydive("Use the timer", task.threadId, task.taskId) { accepted++ }
+            runCurrent()
+            assertEquals(2, accepted)
+            val input = schema(peer.sent.single())
+            assertEquals("Use the timer", input.getValue("text").jsonPrimitive.content)
+            peer.events.send("""{"type":"input.accepted","client_event_id":${input["event_id"]}}""")
+            peer.events.send(
+                """{"type":"computer.commands","updates":[{"op":"ready","command_id":"a","command":{"type":"computer.click","x":160,"y":1200}}]}""",
+            )
+            advanceUntilIdle()
+            assertTrue(peer.closed)
+            assertNull(controller.state.value.skydiveTurnId)
+            assertNull(coordinator.lease.owner)
+            assertTrue(controller.taskSnapshots.value.isEmpty())
+            assertEquals(TurnStatus.ANSWERED, store.turns(task.threadId).single().status)
+            assertTrue(answers.single().answer.contains("marked the task done"))
+            val receipt = repository.history().single()
+            assertEquals(InvocationStatus.COMPLETED, receipt.status)
+            assertEquals(CapabilityRegistry.DEVICE_TASK, receipt.capabilityId)
+            assertEquals("skydive", receipt.initiator?.kind?.wireName)
+            assertEquals(
+                "skydive",
+                receipt.data
+                    ?.get("engine")
+                    ?.jsonPrimitive
+                    ?.content,
+            )
+            assertEquals(task.taskId, receipt.turnId)
+            assertEquals(1, store.items(task.threadId, 20).filterIsInstance<ThreadItem.ActionCall>().size)
+            controller.submitSkydive("Late dictation", task.threadId, task.taskId) { accepted++ }
+            runCurrent()
+            assertEquals(2, accepted)
+            assertEquals(1, repository.history().size)
+            assertTrue(
+                controller.state.value.providerMessage
+                    .orEmpty()
+                    .contains("no longer"),
+            )
+        }
+
+    @Test
+    fun `stopping queued Skydive work never starts capture or interrupts the owner`() =
+        runTest {
+            var starts = 0
+            val coordinator =
+                DeviceTaskCoordinator(createSkydive = {
+                    starts++
+                    SkydiveTaskAgent(ScreenSession())
+                }) { error("No text worker") }
+            coordinator.lease.acquire("other")
+            val registry = CapabilityRegistry(mapOf(CapabilityRegistry.DEVICE_TASK to coordinator), BundledCapabilities.definitions)
+            val controller = controller(FakeProvider(), registry, deviceTasks = coordinator)
+            runCurrent()
+            controller.submitSkydive("Read the screen", controller.state.value.threadId)
+            runCurrent()
+            val task = controller.taskSnapshots.value.single()
+            assertEquals(TaskState.WAITING_FOR_DEVICE, task.state)
+            controller.stopTask(task.taskId)
+            runCurrent()
+            assertEquals("other", coordinator.lease.owner)
+            coordinator.lease.release("other")
+            advanceUntilIdle()
+            assertEquals(0, starts)
+            assertEquals(TurnStatus.INTERRUPTED, store.turns(task.threadId).single().status)
+            assertNull(coordinator.lease.owner)
+            assertFalse(controller.state.value.working)
+        }
+
+    @Test
+    fun `Skydive never bypasses the screen control setting or a dispatcher rejection`() =
+        runTest {
+            val coordinator =
+                DeviceTaskCoordinator(
+                    unavailable = { "No screen route" },
+                    createSkydive = { error("Should be rejected") },
+                ) { error("No text worker") }
+            val registry = CapabilityRegistry(mapOf(CapabilityRegistry.DEVICE_TASK to coordinator), BundledCapabilities.definitions)
+            var hidden = setOf(CapabilityRegistry.DEVICE_TASK)
+            val controller = controller(FakeProvider(), registry, deviceTasks = coordinator, hiddenCapabilities = { hidden })
+            runCurrent()
+            controller.submitSkydive("Find timer", controller.state.value.threadId)
+            runCurrent()
+            assertTrue(repository.history().isEmpty())
+            assertTrue(
+                controller.state.value.providerMessage
+                    .orEmpty()
+                    .contains("screen control"),
+            )
+            hidden = emptySet()
+            controller.submitSkydive("Find timer", controller.state.value.threadId)
+            advanceUntilIdle()
+            assertEquals(InvocationStatus.NOT_EXECUTED, repository.history().single().status)
+            assertEquals("No screen route", repository.history().single().message)
+            assertEquals(TurnStatus.FAILED, answers.single().status)
+            assertNull(coordinator.lease.owner)
+        }
 
     @Test
     fun `independent text tasks survive new conversations and a voice attachment`() =

@@ -52,6 +52,8 @@ import com.colonelpanic.eva.capability.extensions.ExtensionRuntime
 import com.colonelpanic.eva.capability.extensions.InstalledServiceAdapter
 import com.colonelpanic.eva.capability.extensions.checkCredential
 import com.colonelpanic.eva.conversation.ProviderStatus
+import com.colonelpanic.eva.conversation.TaskKind
+import com.colonelpanic.eva.conversation.TaskState
 import com.colonelpanic.eva.conversation.ThreadController
 import com.colonelpanic.eva.conversation.TurnWorkHost
 import com.colonelpanic.eva.conversation.TurnWorkService
@@ -74,6 +76,12 @@ import com.colonelpanic.eva.data.SqliteInvocationRepository
 import com.colonelpanic.eva.data.VoiceProviderSettings
 import com.colonelpanic.eva.data.configuration.EvaConfigurationManager
 import com.colonelpanic.eva.devicecontrol.ScreenActions
+import com.colonelpanic.eva.devicecontrol.ShizukuPortalTransport
+import com.colonelpanic.eva.devicecontrol.portal.PortalClient
+import com.colonelpanic.eva.devicecontrol.skydive.AndroidSkydiveSession
+import com.colonelpanic.eva.devicecontrol.skydive.ScreenRoute
+import com.colonelpanic.eva.devicecontrol.skydive.SkydiveTaskAgent
+import com.colonelpanic.eva.devicecontrol.skydive.skydiveInkAvailable
 import com.colonelpanic.eva.diagnostics.EvaTrace
 import com.colonelpanic.eva.messaging.MessagingBackend
 import com.colonelpanic.eva.messaging.NotificationMessages
@@ -98,6 +106,7 @@ import com.colonelpanic.eva.providers.openai.OpenAiModelCatalog
 import com.colonelpanic.eva.providers.openai.OpenAiModels
 import com.colonelpanic.eva.providers.openai.OpenAiRealtimeProvider
 import com.colonelpanic.eva.providers.openai.OpenAiResponsesProvider
+import com.colonelpanic.eva.providers.openai.SkydiveSignaling
 import com.colonelpanic.eva.providers.openai.SubscriptionAccess
 import com.colonelpanic.eva.providers.spotify.SpotifyApi
 import com.colonelpanic.eva.providers.spotify.SpotifyConnect
@@ -120,6 +129,9 @@ class EvaApplication :
     VoiceSessionHost,
     TurnWorkHost {
     val intentHost = AndroidIntentHost(this, deviceTaskRunning = { deviceTasks.running.value != null })
+
+    /** Null while the user is in EVA. Each return to the target app needs a fresh frame. */
+    internal val backgroundSince = MutableStateFlow<Long?>(0L)
     val shizukuShellHost by lazy { if (Build.VERSION.SDK_INT >= 37) ShizukuShellHost(this) else null }
 
     val callAudioHost by lazy { if (Build.VERSION.SDK_INT >= 33) CallAudioHost(this) else null }
@@ -224,7 +236,16 @@ class EvaApplication :
 
     override fun endVoiceSession() = controller.disconnect()
 
-    override fun workTasks() = controller.taskSnapshots.value
+    override fun workTasks() =
+        controller.taskSnapshots.value.map { task ->
+            if (task.kind == TaskKind.SKYDIVE && backgroundSince.value == null &&
+                (task.state == TaskState.WORKING || task.state == TaskState.CONNECTING)
+            ) {
+                task.copy(state = TaskState.ON_HOLD)
+            } else {
+                task
+            }
+        }
 
     override fun workCoverageChanged(coverage: com.colonelpanic.eva.conversation.WorkCoverage) = controller.setWorkCoverage(coverage)
 
@@ -233,6 +254,8 @@ class EvaApplication :
     }
 
     override fun stopAllWork() = controller.stopBackgroundTasks()
+
+    override fun stopWork(taskId: String) = controller.stopTask(taskId)
 
     override fun needsWorkCoverage(): Boolean =
         controller.needsWorkCoverage.value ||
@@ -366,9 +389,12 @@ class EvaApplication :
 
     val deviceTasks by lazy {
         com.colonelpanic.eva.devicecontrol
-            .DeviceTaskCoordinator(unavailable = ::deviceTaskUnavailableReason, releaseScope = scope, wording = {
-                prompts.wording.value
-            }) { thread -> createDeviceTaskAgent(secrets = secrets.scoped(thread)) }
+            .DeviceTaskCoordinator(
+                unavailable = ::deviceTaskUnavailableReason,
+                releaseScope = scope,
+                createSkydive = ::createSkydiveAgent,
+                wording = { prompts.wording.value },
+            ) { thread -> createDeviceTaskAgent(secrets = secrets.scoped(thread)) }
     }
 
     private suspend fun deviceTaskUnavailableReason(): String? {
@@ -493,6 +519,46 @@ class EvaApplication :
         )
     }
 
+    private fun portalTransport() =
+        PortalClient(
+            port = capabilities.deviceTask.portalPort,
+            token = { capabilities.portalToken() ?: error("Provision the Portal token in settings.") },
+            client = portalHttp,
+        )
+
+    private fun createSkydiveAgent(): SkydiveTaskAgent {
+        check(chatGpt.signedIn) { "Sign in to ChatGPT in Settings to use Skydive." }
+        val options = capabilities.deviceTask
+        val routes =
+            options.backends.mapNotNull { name ->
+                val report: (String?) -> Unit = { failure -> screenControl.record(name, failure) }
+                if (name == "portal") {
+                    ScreenRoute(name, portalTransport(), ::portalProblem, report)
+                } else {
+                    val host = deviceControlHost ?: return@mapNotNull null
+                    ScreenRoute(name, ShizukuPortalTransport(host), host::unavailableReason, report, host::videoFrame)
+                }
+            }
+        screenActions.reset()
+        val wording = prompts.wording.value
+        val signaling =
+            SkydiveSignaling(
+                SubscriptionAccess(chatGpt, clientVersion.orEmpty()),
+                wording,
+                options.skydiveEffort,
+                drawing = skydiveInkAvailable(this),
+            )
+        return SkydiveTaskAgent(
+            AndroidSkydiveSession(this, mediaFactory, signaling, routes, wording, backgroundSince) {
+                when {
+                    !capabilities.screenControlEnabled -> "Screen control is off in EVA settings."
+                    !chatGpt.signedIn -> "Skydive stopped because you signed out of ChatGPT."
+                    else -> null
+                }
+            },
+        )
+    }
+
     private fun deviceBackend(
         name: String,
         onDeviceTiming: (com.colonelpanic.eva.devicecontrol.portal.ActionTiming) -> Unit = {},
@@ -500,10 +566,7 @@ class EvaApplication :
         val options = capabilities.deviceTask
         val transport =
             if (name == "portal") {
-                com.colonelpanic.eva.devicecontrol.portal.PortalClient(
-                    port = options.portalPort,
-                    token = { capabilities.portalToken() ?: error("Provision the Portal token in settings.") },
-                )
+                portalTransport()
             } else {
                 com.colonelpanic.eva.devicecontrol.ShizukuPortalTransport(
                     checkNotNull(deviceControlHost) { SCREEN_CONTROL_API },

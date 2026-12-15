@@ -77,8 +77,8 @@ object PrimitivePlanner {
     const val SYSTEM_UI = "com.android.systemui"
     private const val SCROLL_SPAN = 0.5
     private const val SCROLL_INSET = 0.1
-    private const val GLOBAL_BACK = 1
-    private const val GLOBAL_HOME = 2
+    const val GLOBAL_BACK = 1
+    const val GLOBAL_HOME = 2
     private const val GLOBAL_NOTIFICATIONS = 4
     private const val GLOBAL_LOCK_SCREEN = 8
 
@@ -256,7 +256,7 @@ object PrimitivePlanner {
 
     private const val TAP_MS = 50L
 
-    private fun swipe(
+    fun swipe(
         start: Point,
         end: Point,
         durationMs: Int,
@@ -272,11 +272,11 @@ object PrimitivePlanner {
         gestureMs = durationMs.toLong(),
     )
 
-    private fun global(id: Int) = PortalCommand("global", buildJsonObject { put("action", id) })
+    fun global(id: Int) = PortalCommand("global", buildJsonObject { put("action", id) })
 
-    private fun key(code: Int) = PortalCommand("keyboard/key", buildJsonObject { put("key_code", code) })
+    fun key(code: Int) = PortalCommand("keyboard/key", buildJsonObject { put("key_code", code) })
 
-    private fun inputCommand(
+    fun inputCommand(
         text: String,
         clear: Boolean,
     ) = PortalCommand(

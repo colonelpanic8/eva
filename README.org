@@ -88,6 +88,14 @@ packages. Messaging has a shared SMS/MMS and notification-reply interface; direc
 SMS sending is device-verified, while notification replies are JVM-tested.
 Prompt instructions are editable YAML, and Codex-format skills load on demand. Device verification varies by feature; implementation is not a promise of universal app or device support.
 
+For a screen-only task, choose *Skydive* in a disconnected conversation. Sign
+in with ChatGPT and set up Portal or Shizuku under *Settings → Screen control*.
+Type or dictate the task. EVA moves to the background and shares the screen with
+OpenAI so Skydive can operate the unlocked phone. Return to EVA to pause or
+steer, or use *Stop Skydive* in the notification. This experimental mode uses
+an unofficial service and has no voice conversation or access to EVA's tool
+catalog. See [[file:docs/operations.md#skydive-phone-control][verification and limits]].
+
 Paseo workspace discovery, recent-message reads, and link handoffs are available
 through the installable Paseo extension with a compatible Paseo build. Native
 Paseo and general MCP adapters remain planned integrations. See

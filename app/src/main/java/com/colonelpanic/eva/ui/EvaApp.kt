@@ -27,6 +27,7 @@ import com.colonelpanic.eva.ui.about.AboutScreen
 import com.colonelpanic.eva.ui.prompt.PromptActions
 import com.colonelpanic.eva.ui.prompt.PromptScreen
 import com.colonelpanic.eva.ui.prompt.PromptUiState
+import com.colonelpanic.eva.ui.settings.ChatGptSignIn
 import com.colonelpanic.eva.ui.settings.ExtensionsScreen
 import com.colonelpanic.eva.ui.settings.MemoryScreen
 import com.colonelpanic.eva.ui.settings.MessagingScreen
@@ -69,6 +70,7 @@ fun EvaApp(
     onStopAllWork: () -> Unit = {},
     onShareDiagnostics: (String) -> Unit = {},
     onSubmit: (String) -> Unit,
+    onSkydive: (String, String?, String?) -> Unit = { _, _, _ -> },
     onAnswer: (String, String) -> Unit = { _, answer -> onSubmit(answer) },
     onConnect: () -> Unit = {},
     onVoice: () -> Unit = {},
@@ -126,6 +128,17 @@ fun EvaApp(
                     hasCredential = settings.hasCredential,
                     hasVoiceCredential = settings.hasVoiceCredential,
                     onSubmit = onSubmit,
+                    onSkydive = onSkydive,
+                    signedInToChatGpt = settings.account != null,
+                    screenControlEnabled = settings.screenControlEnabled,
+                    skydiveSignIn = {
+                        ChatGptSignIn(
+                            settings.signIn,
+                            settingsActions.onSignIn,
+                            settingsActions.onCancelSignIn,
+                            "Skydive requires a ChatGPT account with access to the experimental service.",
+                        )
+                    },
                     onAnswer = onAnswer,
                     onStopTask = onStopTask,
                     onConnect = onConnect,

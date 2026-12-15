@@ -8,7 +8,7 @@ import com.colonelpanic.eva.capability.InitiatorKind
 import com.colonelpanic.eva.capability.InvocationStatus
 import com.colonelpanic.eva.capability.ToolProposal
 import com.colonelpanic.eva.conversation.prompt.Wording
-import com.colonelpanic.eva.devicecontrol.worker.TextTaskAgent
+import com.colonelpanic.eva.devicecontrol.worker.ReportingTaskAgent
 import com.colonelpanic.eva.devicecontrol.worker.WorkerStep
 import com.colonelpanic.eva.diagnostics.EvaTrace
 import kotlinx.coroutines.CancellationException
@@ -30,8 +30,9 @@ class DeviceTaskCoordinator(
     private val unavailable: suspend () -> String? = { null },
     private val releaseScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
     private val wording: () -> Wording = { Wording.bundled },
+    private val createSkydive: (() -> ReportingTaskAgent)? = null,
     /** Builds the agent for a task the thread named by its argument starts. */
-    private val create: (String) -> TextTaskAgent,
+    private val create: (String) -> ReportingTaskAgent,
 ) : ExecutionBackend {
     private val monitor = Any()
     val lease = DeviceExecutionLease()
@@ -55,7 +56,7 @@ class DeviceTaskCoordinator(
     data class Running(
         val threadId: String,
         val turnId: String,
-        val agent: TextTaskAgent,
+        val agent: ReportingTaskAgent,
         val progress: TaskProgress? = null,
         val callId: String,
         val job: kotlinx.coroutines.CompletableJob,
@@ -70,9 +71,13 @@ class DeviceTaskCoordinator(
     fun revise(
         threadId: String,
         text: String,
+        turnId: String? = null,
     ): Boolean =
         synchronized(monitor) {
-            val task = mutableRunning.value?.takeIf { it.threadId == threadId } ?: return false
+            val task =
+                mutableRunning.value?.takeIf {
+                    it.threadId == threadId && (turnId == null || turnId == it.turnId) && !it.agent.isStopped
+                } ?: return false
             task.agent.revise(text)
             true
         }
@@ -145,6 +150,10 @@ class DeviceTaskCoordinator(
     override suspend fun execute(proposal: ToolProposal): ExecutionOutcome {
         val thread = proposal.threadId ?: return execute(proposal.arguments)
         val turn = proposal.turnId ?: return execute(proposal.arguments)
+        val skydive = proposal.initiator?.kind == InitiatorKind.SKYDIVE
+        if (skydive && proposal.callId != "skydive:$turn") {
+            return ExecutionOutcome(InvocationStatus.NOT_EXECUTED, "Only a direct Skydive request can start screen sharing.")
+        }
         if (synchronized(monitor) { turn in stoppedTurns }) return stoppedBeforeDispatch()
         awaitLease(proposal)?.let { return it }
         val agent =
@@ -154,7 +163,13 @@ class DeviceTaskCoordinator(
                     return stoppedBeforeDispatch()
                 }
                 try {
-                    create(thread).also {
+                    val worker =
+                        if (skydive) {
+                            checkNotNull(createSkydive) { "Skydive is unavailable on this device." }.invoke()
+                        } else {
+                            create(thread)
+                        }
+                    worker.also {
                         admittedOwners[proposal.callId] = turn
                         mutableRunning.value = Running(thread, turn, it, callId = proposal.callId, job = Job())
                     }
@@ -213,7 +228,7 @@ class DeviceTaskCoordinator(
                 ExecutionOutcome(
                     status,
                     when {
-                        status == InvocationStatus.UNKNOWN -> {
+                        status == InvocationStatus.UNKNOWN && !skydive -> {
                             "The task ended with an unresolved device action. " +
                                 "Check the current screen before continuing."
                         }
@@ -232,6 +247,7 @@ class DeviceTaskCoordinator(
                     },
                     buildJsonObject {
                         put("taskId", result.taskId)
+                        if (skydive) put("engine", "skydive")
                         put("revision", result.revision)
                         put("status", result.status.name)
                         put("effects", agent.effects)

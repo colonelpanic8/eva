@@ -87,6 +87,20 @@ class DeviceControlUserService : IDeviceControl.Stub() {
     }
 
     @Synchronized
+    override fun videoFrame(
+        screenSize: IntArray,
+        timeoutMillis: Long,
+    ): Bitmap =
+        withAutomation(timeoutMillis) { automation, _ ->
+            val bitmap = automation.takeScreenshot() ?: error("The screen could not be captured")
+            screenSize[0] = bitmap.width
+            screenSize[1] = bitmap.height
+            com.colonelpanic.eva.devicecontrol.skydive.ScreenFrame
+                .scaled(bitmap)
+                .bitmap
+        }
+
+    @Synchronized
     override fun enableAccessibilityService(
         component: String,
         restart: Boolean,
