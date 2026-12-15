@@ -26,6 +26,7 @@ class ConfigurationCompositionTest {
                 backends: [shizuku]
                 model: custom-worker
                 skydiveEffort: none
+                skydiveVoice: false
                 maxSteps: 17
                 maxMillis: 90000
                 modelTimeoutMillis: 120000
@@ -35,7 +36,13 @@ class ConfigurationCompositionTest {
             """.trimIndent()
         val document = EvaConfigurationCodec.decode(legacy)
         val expected =
-            DeviceTaskConfiguration(backends = listOf("shizuku"), model = "custom-worker", skydiveEffort = "none", historyLines = 42)
+            DeviceTaskConfiguration(
+                backends = listOf("shizuku"),
+                model = "custom-worker",
+                skydiveEffort = "none",
+                skydiveVoice = false,
+                historyLines = 42,
+            )
         assertEquals(expected, document.capabilities!!.deviceTask)
         val encoded = EvaConfigurationCodec.encode(document)
         listOf("maxSteps", "maxMillis", "modelTimeoutMillis", "maxRefusals", "maxScreenshots").forEach {

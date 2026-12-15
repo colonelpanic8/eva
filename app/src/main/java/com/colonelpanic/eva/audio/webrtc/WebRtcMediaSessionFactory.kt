@@ -24,6 +24,8 @@ import java.util.concurrent.locks.LockSupport
 class WebRtcMediaSessionFactory(
     context: Context,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+    /** Rewrites what a listening screen session captured, so a test can speak without a microphone. */
+    private val screenSpeech: JavaAudioDeviceModule.AudioBufferCallback? = null,
 ) {
     private val appContext = context.applicationContext
     private val cues = ToneVoiceCues()
@@ -63,6 +65,55 @@ class WebRtcMediaSessionFactory(
         } finally {
             silence.release()
         }
+    }
+
+    /** Sends the microphone with the screen. Skydive returns no audio, so nothing is played. */
+    internal val listeningScreenFactory: PeerConnectionFactory by lazy {
+        initialized
+        val microphone =
+            JavaAudioDeviceModule
+                .builder(appContext)
+                .setInputSampleRate(48_000)
+                .apply { screenSpeech?.let(::setAudioBufferCallback) }
+                .setUseHardwareAcousticEchoCanceler(true)
+                .setUseHardwareNoiseSuppressor(true)
+                .setAudioRecordErrorCallback(
+                    object : JavaAudioDeviceModule.AudioRecordErrorCallback {
+                        override fun onWebRtcAudioRecordInitError(message: String?) = microphoneFailed()
+
+                        override fun onWebRtcAudioRecordStartError(
+                            code: JavaAudioDeviceModule.AudioRecordStartErrorCode?,
+                            message: String?,
+                        ) = microphoneFailed()
+
+                        override fun onWebRtcAudioRecordError(message: String?) = microphoneFailed()
+                    },
+                ).setAudioRecordStateCallback(
+                    object : JavaAudioDeviceModule.AudioRecordStateCallback {
+                        override fun onWebRtcAudioRecordStart() {
+                            screenMicrophoneFailed = false
+                        }
+
+                        override fun onWebRtcAudioRecordStop() = Unit
+                    },
+                ).createAudioDeviceModule()
+        microphone.setSpeakerMute(true)
+        try {
+            PeerConnectionFactory
+                .builder()
+                .setAudioDeviceModule(microphone)
+                .setVideoEncoderFactory(ScreenEncoderFactory())
+                .createPeerConnectionFactory()
+        } finally {
+            microphone.release()
+        }
+    }
+
+    @Volatile internal var screenMicrophoneFailed = false
+        private set
+
+    private fun microphoneFailed() {
+        screenMicrophoneFailed = true
     }
 
     private val peerConnectionFactory: PeerConnectionFactory by lazy {

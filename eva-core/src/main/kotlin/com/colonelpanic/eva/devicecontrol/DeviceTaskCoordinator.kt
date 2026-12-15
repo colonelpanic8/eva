@@ -5,6 +5,7 @@ import com.colonelpanic.eva.capability.CapabilityRegistry
 import com.colonelpanic.eva.capability.ExecutionBackend
 import com.colonelpanic.eva.capability.ExecutionOutcome
 import com.colonelpanic.eva.capability.InitiatorKind
+import com.colonelpanic.eva.capability.InteractionMode
 import com.colonelpanic.eva.capability.InvocationStatus
 import com.colonelpanic.eva.capability.ToolProposal
 import com.colonelpanic.eva.conversation.prompt.Wording
@@ -191,7 +192,10 @@ class DeviceTaskCoordinator(
         EvaTrace.info("device_task.started", "call" to proposal.callId, "turn" to turn, "uncertainScreen" to uncertainScreen.takeIf { it })
         val goal =
             synchronized(monitor) {
-                if (uncertainScreen) {
+                if (skydive && proposal.interactionMode == InteractionMode.VOICE) {
+                    // The journal records the button press. No user message exists until the user speaks.
+                    ""
+                } else if (uncertainScreen) {
                     wording().message(Wording.DEVICE_RELEASE_UNCERTAIN) + "\n" + proposal.arguments.getValue("goal")
                 } else {
                     proposal.arguments.getValue("goal")

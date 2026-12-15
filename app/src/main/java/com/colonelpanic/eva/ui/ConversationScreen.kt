@@ -26,6 +26,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -82,9 +83,11 @@ internal fun ConversationScreen(
     hasCredential: Boolean,
     hasVoiceCredential: Boolean = hasCredential,
     onSubmit: (String) -> Unit,
-    onSkydive: (String, String?, String?) -> Unit = { _, _, _ -> },
+    onSkydive: (String?, String?, String?) -> Unit = { _, _, _ -> },
     signedInToChatGpt: Boolean = false,
     screenControlEnabled: Boolean = true,
+    skydiveVoice: Boolean = true,
+    skydiveInkAvailable: Boolean = false,
     skydiveSignIn: @Composable () -> Unit = {},
     onAnswer: (String, String) -> Unit = { _, answer -> onSubmit(answer) },
     onStopTask: () -> Unit = {},
@@ -250,6 +253,8 @@ internal fun ConversationScreen(
                     SkydiveComposer(
                         state,
                         signedInToChatGpt,
+                        skydiveVoice,
+                        skydiveInkAvailable,
                         screenControlEnabled,
                         screenControl,
                         onOpenScreenControl,
@@ -339,7 +344,7 @@ internal fun ConversationScreen(
                 }
                 if (showSkydive && state.skydiveTurnId == null) {
                     item(key = "skydive") {
-                        SkydiveIntro(signedInToChatGpt, skydiveSignIn) { skydiveDraft = it }
+                        SkydiveIntro(signedInToChatGpt, skydiveVoice, skydiveSignIn) { skydiveDraft = it }
                     }
                 } else if (state.entries.isEmpty() && !showSkydive) {
                     item(key = "empty") {
@@ -360,13 +365,15 @@ internal fun ConversationScreen(
 private fun SkydiveComposer(
     state: ConversationState,
     signedIn: Boolean,
+    voice: Boolean,
+    canDraw: Boolean,
     screenControlEnabled: Boolean,
     screenControl: ScreenControlStatus,
     onOpenScreenControl: () -> Unit,
     draft: String,
     onDraftChange: (String) -> Unit,
     onCancel: () -> Unit,
-    onSubmit: (String) -> Unit,
+    onSubmit: (String?) -> Unit,
     onDictate: (DictationTarget) -> Unit,
 ) {
     val turn = state.skydiveTurnId
@@ -395,14 +402,20 @@ private fun SkydiveComposer(
             TextButton(onClick = onCancel) { Text("Cancel") }
         }
         Text(
-            "Sending a task shares your screen with OpenAI and lets Skydive control this phone. Stop from EVA or its notification.",
+            "Shares your screen" + (if (voice) " and microphone" else "") + " with OpenAI. Skydive can control this phone. " +
+                "End the session from EVA or its notification.",
             style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
         )
     }
-    if (setup != null) {
+    if (setup != null || (turn == null && !canDraw)) {
         TextButton(onClick = onOpenScreenControl, modifier = Modifier.padding(horizontal = 8.dp)) {
-            Text(setup)
+            Text(setup ?: "Enable overlay to see replies")
+        }
+    }
+    if (turn == null && enabled && voice && draft.isBlank()) {
+        Button(onClick = { onSubmit(null) }, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+            Text("Start listening")
         }
     }
     Composer(
@@ -410,8 +423,8 @@ private fun SkydiveComposer(
         onDraftChange,
         enabled,
         enabled && draft.isNotBlank(),
-        supportingText = if (turn == null) "No voice session or EVA tools" else "Send to steer or leave EVA to resume",
-        placeholder = if (turn == null) "Describe a phone task…" else "Steer Skydive…",
+        supportingText = if (turn == null) "No EVA tools" else "Send a message or leave EVA to resume",
+        placeholder = if (turn == null) "Type a request…" else "Tell Skydive…",
         focusRequester = focus,
         onSend = { if (enabled && draft.isNotBlank()) onSubmit(draft.trim()) },
         onDictate = { onDictate(DictationTarget(state.threadId, skydive = true, skydiveTurnId = turn)) },

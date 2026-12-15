@@ -34,6 +34,9 @@ interface TurnWorkHost {
     fun stopAllWork() {}
 
     fun stopWork(taskId: String) {}
+
+    /** A live screen session is listening, so the service must hold the microphone type. */
+    fun wantsMicrophone(): Boolean = false
 }
 
 class TurnWorkService : Service() {
@@ -42,6 +45,7 @@ class TurnWorkService : Service() {
     private var postedId = NOTIFICATION_ID
     private var postedText: WorkNotifications.Content? = null
     private var promotedAt = 0L
+    private var boundListening = false
     private val updateNotification =
         object : Runnable {
             override fun run() {
@@ -79,6 +83,12 @@ class TurnWorkService : Service() {
      */
     private fun refreshNotification() {
         val text = WorkNotifications.runningText(host?.workTasks().orEmpty(), coverage)
+        if (postedId == NOTIFICATION_ID && wantsMicrophone() != boundListening) {
+            runCatching {
+                bind(NOTIFICATION_ID, WorkNotifications.running(this, text), coverage)
+                postedText = text
+            }
+        }
         val voice = VoiceSessionService.shown.takeIf { text.skydive == null }
         if (voice != null) {
             if (postedId != VoiceSessionService.NOTIFICATION_ID) runCatching { bind(VoiceSessionService.NOTIFICATION_ID, voice, coverage) }
@@ -104,20 +114,39 @@ class TurnWorkService : Service() {
         notification: Notification,
         mode: WorkCoverage,
     ) {
-        if (Build.VERSION.SDK_INT >= 34) {
-            val type =
-                if (mode == WorkCoverage.SHORT_SERVICE) {
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SHORT_SERVICE
-                } else {
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-                }
-            startForeground(id, notification, type)
-        } else {
+        val wanted = wantsMicrophone()
+        var refused = false
+        if (Build.VERSION.SDK_INT < 30) {
+            // Before Android 11 any foreground service keeps the microphone.
             startForeground(id, notification)
+        } else {
+            val type =
+                when {
+                    Build.VERSION.SDK_INT < 34 -> 0
+                    mode == WorkCoverage.SHORT_SERVICE -> ServiceInfo.FOREGROUND_SERVICE_TYPE_SHORT_SERVICE
+                    else -> ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                }
+            if (wanted && mode == WorkCoverage.LONG_RUNNING) {
+                // Android refuses the microphone type to a service started from the background.
+                try {
+                    startForeground(id, notification, type or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+                } catch (_: SecurityException) {
+                    EvaTrace.info("coverage.microphone_refused")
+                    refused = true
+                    startForeground(id, notification, type)
+                }
+            } else {
+                refused = wanted
+                startForeground(id, notification, type)
+            }
         }
+        microphoneRefused = refused
+        boundListening = wanted
         postedId = id
         postedText = null
     }
+
+    private fun wantsMicrophone() = host?.wantsMicrophone() == true
 
     private fun promote(): Boolean {
         WorkNotifications.channels(this)
@@ -214,6 +243,10 @@ class TurnWorkService : Service() {
         internal const val STOP_ALL = "com.colonelpanic.eva.STOP_ALL_WORK"
         internal const val STOP_TASK = "com.colonelpanic.eva.STOP_TASK"
         private const val NOTIFICATION_ID = 42
+
+        /** The service is running without the microphone type a listening session asked for. */
+        @Volatile var microphoneRefused = false
+            private set
 
         /** A notify() inside Android's deferral window would show the notification early. */
         private const val DEFERRED_DISPLAY_MILLIS = 10_000L
@@ -347,10 +380,10 @@ object WorkNotifications {
                     TaskState.CONNECTING -> "Connecting to OpenAI for screen control…"
                     TaskState.ON_HOLD -> "Sharing paused while EVA is open."
                     TaskState.STOPPING, TaskState.RELEASING_DEVICE -> "Stopping screen control…"
-                    else -> "Sharing your screen with OpenAI. Tap to steer the task."
+                    else -> task.progress?.removePrefix("Skydive · ") ?: "Sharing your screen with OpenAI."
                 }
             val limit = if (coverage == WorkCoverage.SHORT_SERVICE) " ${TurnWorkService.SHORT_LIMIT}" else ""
-            return Content("Skydive · Phone control", details + limit, task.taskId, task.threadId)
+            return Content("Skydive · Live session", details + limit, task.taskId, task.threadId)
         }
         tasks.flatMap { it.questions }.filter { it.waiting }.minByOrNull { it.order }?.let { asking ->
             return Content("EVA needs your answer", asking.question)
@@ -399,7 +432,7 @@ object WorkNotifications {
                 if (skydive == null) NotificationCompat.FOREGROUND_SERVICE_DEFERRED else NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE,
             ).addAction(
                 0,
-                if (skydive == null) "Stop background work" else "Stop Skydive",
+                if (skydive == null) "Stop background work" else "End Skydive",
                 PendingIntent.getService(
                     context,
                     skydive?.hashCode() ?: 0,

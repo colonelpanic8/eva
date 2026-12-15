@@ -6,6 +6,9 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import org.webrtc.DataChannel
 import org.webrtc.IceCandidate
 import org.webrtc.MediaConstraints
@@ -25,6 +28,7 @@ internal class SkydivePeer(
 ) : Closeable {
     private val gathered = CompletableDeferred<Unit>()
     private val opened = CompletableDeferred<Unit>()
+    private val created = CompletableDeferred<Unit>()
     private val closed = AtomicBoolean()
     val events = Channel<String>(Channel.UNLIMITED)
 
@@ -36,6 +40,7 @@ internal class SkydivePeer(
         val error = SkydiveDisconnected()
         gathered.completeExceptionally(error)
         opened.completeExceptionally(error)
+        created.completeExceptionally(error)
         events.close(error)
     }
 
@@ -75,8 +80,8 @@ internal class SkydivePeer(
             ?: throw SkydiveFailure("Android could not create the Skydive WebRTC connection.")
     private val source = factory.createVideoSource(true)
     private val track = factory.createVideoTrack("eva-screen", source)
-    private val silentSource = factory.createAudioSource(MediaConstraints())
-    private val silence = factory.createAudioTrack("eva-silence", silentSource)
+    private val audioSource = factory.createAudioSource(MediaConstraints())
+    private val audio = factory.createAudioTrack("eva-audio", audioSource)
     private var channel: DataChannel? = null
 
     suspend fun connect(
@@ -85,7 +90,8 @@ internal class SkydivePeer(
         display: SkydiveDisplay,
     ) {
         connection.setAudioPlayout(false)
-        connection.addTransceiver(silence)
+        listen(false)
+        connection.addTransceiver(audio)
         val video =
             connection.addTransceiver(
                 track,
@@ -133,7 +139,14 @@ internal class SkydivePeer(
                 override fun onMessage(buffer: DataChannel.Buffer) {
                     val bytes = ByteArray(buffer.data.remaining())
                     buffer.data.get(bytes)
-                    events.trySend(bytes.toString(Charsets.UTF_8))
+                    val message = bytes.toString(Charsets.UTF_8)
+                    if (!created.isCompleted) {
+                        val event = runCatching { Json.parseToJsonElement(message) as? JsonObject }.getOrNull()
+                        when ((event?.get("type") as? JsonPrimitive)?.content) {
+                            "session.created", "error", "session.closed" -> created.complete(Unit)
+                        }
+                    }
+                    events.trySend(message)
                 }
             },
         )
@@ -143,8 +156,16 @@ internal class SkydivePeer(
         val sdp = connection.localDescription?.description ?: throw SkydiveFailure("WebRTC did not produce a screen offer.")
         val answer = signaler.answer(sdp, goal, display)
         applyDescription { connection.setRemoteDescription(it, SessionDescription(SessionDescription.Type.ANSWER, answer)) }
-        withTimeout(45_000) { opened.await() }
+        withTimeout(45_000) {
+            opened.await()
+            created.await()
+        }
         source.capturerObserver.onCapturerStarted(true)
+    }
+
+    /** A disabled track sends silence. */
+    fun listen(enabled: Boolean) {
+        if (!closed.get()) audio.setEnabled(enabled)
     }
 
     fun frame(frame: VideoFrame) {
@@ -166,7 +187,7 @@ internal class SkydivePeer(
         connection.dispose()
         track.dispose()
         source.dispose()
-        silence.dispose()
-        silentSource.dispose()
+        audio.dispose()
+        audioSource.dispose()
     }
 }

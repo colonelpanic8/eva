@@ -19,16 +19,7 @@ internal class ScreenFrame(
         fun scaled(source: Bitmap): ScreenFrame {
             val w = source.width
             val h = source.height
-            val bar = SkydiveDisplay.BAR_HEIGHT
-            val budget = 1280.0 * 720
-            // w * scale * (h * scale + bar) <= budget
-            val scale =
-                minOf(
-                    1.0,
-                    1280.0 / w,
-                    (1280.0 - bar) / h,
-                    (sqrt(bar.toDouble() * bar + 4.0 * h * budget / w) - bar) / (2 * h),
-                )
+            val scale = minOf(1.0, 1280.0 / w, 1280.0 / h, sqrt(1280.0 * 720 / (w.toDouble() * h)))
 
             fun aligned(size: Int) = (size * scale / 16).toInt().coerceAtLeast(1) * 16
             var resized = source.scale(aligned(w), aligned(h))

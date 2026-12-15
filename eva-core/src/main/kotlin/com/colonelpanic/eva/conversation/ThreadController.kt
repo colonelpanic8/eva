@@ -313,10 +313,12 @@ class ThreadController(
                     record.lastActionStatus,
                     holdsLease,
                     workCoverage,
-                    baseState.canStall() && now - record.lastProgressAt >= stallPeriodMillis(),
+                    // A live session is quiet whenever its user is.
+                    !task.skydive && baseState.canStall() && now - record.lastProgressAt >= stallPeriodMillis(),
                     pendingQuestions(task.threadId).firstOrNull { it.evidence.taskId == task.turnId }?.evidence?.question,
                     pendingQuestions(task.threadId).filter { it.evidence.taskId == task.turnId }.map { it.evidence },
                     phoneCall,
+                    device?.progress?.message?.takeIf { ownsDevice && task.skydive },
                 )
             }
         taskTrace.observe(mutableTaskSnapshots.value)
@@ -347,7 +349,16 @@ class ThreadController(
 
     fun stopTask(taskId: String) {
         EvaTrace.info("task.stop", "task" to taskId, "known" to (taskId in tasks))
+        if (endSkydive(taskId)) return
         tasks[taskId]?.interrupt(wording().message(Wording.TURN_STOP_REQUESTED))
+    }
+
+    /** Stopping a live session is how it normally ends, so its receipt answers the turn instead of an interruption. */
+    private fun endSkydive(turnId: String): Boolean {
+        val task = tasks[turnId]?.takeIf { it.skydive && it.active } ?: return false
+        if (deviceTasks?.owns(turnId) != true) return false
+        task.ending = true
+        return deviceTasks.stop(turnId)
     }
 
     fun stopAllTasks() = interruptAll(wording().message(Wording.TURN_STOP_REQUESTED))
@@ -2250,6 +2261,7 @@ class ThreadController(
     /** Cancels the shown thread's turn task. Distinct from ending the call, which leaves it running. */
     fun stopDeviceTask() {
         val owner = deviceTasks?.running?.value?.takeIf { it.threadId == shownThreadId } ?: return
+        if (endSkydive(owner.turnId)) return
         deviceTasks.stop(owner.turnId)
         tasks[owner.turnId]?.interrupt(wording().message(Wording.TURN_STOP_REQUESTED))
     }
@@ -2517,14 +2529,14 @@ class ThreadController(
 
     private fun skydiveTurn(threadId: String?) = tasks.values.firstOrNull { it.skydive && it.threadId == threadId && it.active }?.turnId
 
-    /** A one-shot phone task. No conversation provider, tool catalog or history goes to Skydive. */
+    /** Starts a live screen session, or sends text to the running one. No conversation provider, tool catalog or history goes to Skydive. */
     fun submitSkydive(
-        text: String,
+        text: String?,
         threadId: String?,
         turnId: String? = null,
         onAccepted: () -> Unit = {},
     ) {
-        if (text.isBlank()) return
+        if (text?.isBlank() == true || (text == null && turnId != null)) return
         scope.launch {
             try {
                 backgroundSubmissionLock.withLock {
@@ -2533,7 +2545,9 @@ class ThreadController(
                         "The conversation changed. Open it and send the Skydive request again."
                     }
                     if (turnId != null) {
-                        check(skydiveTurn(threadId) == turnId && deviceTasks?.owns(turnId) == true && reviseDeviceTask(text)) {
+                        check(
+                            skydiveTurn(threadId) == turnId && deviceTasks?.owns(turnId) == true && text != null && reviseDeviceTask(text),
+                        ) {
                             "That Skydive task is no longer taking corrections. Nothing was sent."
                         }
                         if (tasks[turnId]?.active == true) onAccepted()
@@ -2549,9 +2563,9 @@ class ThreadController(
                     }
                     mutableState.update { it.copy(providerMessage = null) }
                     val id = shownOrNewThread()
-                    val task = startTask(id, UUID.randomUUID().toString(), text, null, spoken = false, skydive = true)
+                    val task = startTask(id, UUID.randomUUID().toString(), text ?: "Start listening", null, spoken = false, skydive = true)
                     if (task.active) {
-                        task.startSkydive()
+                        task.startSkydive(listenFirst = text == null)
                         onAccepted()
                     }
                     refresh()
@@ -2824,7 +2838,10 @@ class ThreadController(
 
         fun questionFailed() = fail(wording().message(Wording.BACKGROUND_ANSWER_FAILED))
 
-        fun startSkydive() {
+        /** The user asked a live Skydive session to end. */
+        @Volatile var ending = false
+
+        fun startSkydive(listenFirst: Boolean) {
             val action = ActionRef("skydive:$turnId", CapabilityRegistry.DEVICE_TASK, "Skydive phone control")
             val proposal =
                 ToolProposal(
@@ -2835,6 +2852,7 @@ class ThreadController(
                     registry.snapshot.revision,
                     threadId,
                     turnId,
+                    interactionMode = if (listenFirst) InteractionMode.VOICE else InteractionMode.TYPED,
                     initiator = ActionInitiator(InitiatorKind.SKYDIVE, inputId),
                 )
             actionCallIds += action.callId
@@ -2865,7 +2883,9 @@ class ThreadController(
                         val record = dispatcher.execute(proposal, rejection)
                         progress[turnId]?.lastActionStatus = record.status.name
                         if (active) {
-                            if (record.status == InvocationStatus.FAILED || record.status == InvocationStatus.NOT_EXECUTED) {
+                            if (ending && record.status == InvocationStatus.NOT_EXECUTED) {
+                                interrupt(wording().message(Wording.TURN_STOP_REQUESTED))
+                            } else if (record.status == InvocationStatus.FAILED || record.status == InvocationStatus.NOT_EXECUTED) {
                                 fail(record.message)
                             } else {
                                 backgroundAnswers += record.message

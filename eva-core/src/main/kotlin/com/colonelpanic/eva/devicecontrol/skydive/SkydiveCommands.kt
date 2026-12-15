@@ -31,11 +31,10 @@ internal sealed interface ScreenCommand {
 
     data object Move : ScreenCommand
 
-    data object Stop : ScreenCommand
+    /** The model has finished acting on a request. The session stays open. */
+    data object Finished : ScreenCommand
 
-    data object Done : ScreenCommand
-
-    data object Blocked : ScreenCommand
+    data object Hangup : ScreenCommand
 
     data object Inspect : ScreenCommand
 }
@@ -51,6 +50,9 @@ internal class SkydiveCommands(
     private var cursor = Point(display.width / 2, display.height / 2)
     private var dragStart: Point? = null
     private val held = linkedSetOf<String>()
+
+    fun releaseModifiers() = held.clear()
+
     val x get() = cursor.x
     val y get() = cursor.y
 
@@ -65,7 +67,7 @@ internal class SkydiveCommands(
         with(command) {
             if ("modifiers" in this) require((this["modifiers"] as? JsonArray)?.isEmpty() == true)
             val type = str("type")
-            require(held.isEmpty() || type !in CHORDED)
+            if (held.isNotEmpty() && type in CHORDED) throw SkydiveRejected("a modifier key is held")
             when (type) {
                 "computer.ink" -> {
                     ScreenCommand.Draw(ink.decode(this))
@@ -85,17 +87,7 @@ internal class SkydiveCommands(
                     cursor = optionalPoint(this, cursor)
                     val count = (this["count"] ?: this["clicks"])?.let { (it as? JsonPrimitive)?.intOrNull ?: invalid() } ?: 1
                     val button = if ("button" in this) str("button") ?: invalid() else "left"
-                    if (cursor.y >= display.height) {
-                        require(count == 1 && button == "left")
-                        val inset = SkydiveDisplay.BUTTON_INSET
-                        require(y in display.height + inset until display.videoHeight - inset)
-                        return when (x) {
-                            in inset until display.width / 2 - inset -> ScreenCommand.Done
-                            in display.width / 2 + inset until display.width - inset -> ScreenCommand.Blocked
-                            else -> invalid()
-                        }
-                    }
-                    require(held.isEmpty())
+                    if (held.isNotEmpty()) throw SkydiveRejected("a modifier key is held")
                     val point = screen(cursor)
                     when (button) {
                         "left" -> {
@@ -150,7 +142,6 @@ internal class SkydiveCommands(
                 }
 
                 "computer.scroll" -> {
-                    require(y < display.height)
                     val dx = (this["dx"] ?: this["delta_x"])?.number() ?: 0.0
                     val dy = (this["dy"] ?: this["delta_y"] ?: this["y"])?.number() ?: 0.0
                     require(dx != 0.0 || dy != 0.0)
@@ -188,8 +179,12 @@ internal class SkydiveCommands(
                     ScreenCommand.Move
                 }
 
-                "computer.stop", "computer.hangup" -> {
-                    ScreenCommand.Stop
+                "computer.stop" -> {
+                    ScreenCommand.Finished
+                }
+
+                "computer.hangup" -> {
+                    ScreenCommand.Hangup
                 }
 
                 "computer.confirm" -> {
@@ -239,13 +234,11 @@ internal class SkydiveCommands(
         return ScreenCommand.Input(action, detail)
     }
 
-    private fun screen(point: Point): Point {
-        require(point.y < display.height)
-        return Point(
+    private fun screen(point: Point) =
+        Point(
             (point.x.toLong() * display.screenWidth / display.width).toInt(),
             (point.y.toLong() * display.screenHeight / display.height).toInt(),
         )
-    }
 
     private fun scroll(
         at: Int,
@@ -277,7 +270,7 @@ internal class SkydiveCommands(
         base: Point,
     ) = Point(
         axis(command["x"], base.x, display.width),
-        axis(command["y"], base.y, display.videoHeight),
+        axis(command["y"], base.y, display.height),
     )
 
     private fun axis(
@@ -303,8 +296,6 @@ internal class SkydiveCommands(
 
     private companion object {
         val OTHER_BUTTONS = setOf("right", "middle")
-
-        // The video-only report buttons stay reachable; a phone tap checks for itself.
         val CHORDED = setOf("computer.drag", "computer.scroll", "computer.text", "computer.press", "computer.hotkey")
     }
 }

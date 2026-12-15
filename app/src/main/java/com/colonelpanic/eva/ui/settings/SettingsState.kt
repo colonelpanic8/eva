@@ -91,6 +91,7 @@ data class SettingsUiState(
     val canControlScreen: Boolean = false,
     val shizukuAccess: String? = null,
     val screenControlEnabled: Boolean = true,
+    val skydiveInkAvailable: Boolean = false,
     val screenControlStatus: com.colonelpanic.eva.devicecontrol.ScreenControlStatus =
         com.colonelpanic.eva.devicecontrol
             .ScreenControlStatus(),

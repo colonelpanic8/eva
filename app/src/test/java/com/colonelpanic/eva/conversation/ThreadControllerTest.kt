@@ -194,7 +194,7 @@ class ThreadControllerTest {
     }
 
     @Test
-    fun `Skydive admits one screen action without an assistant and only the owning turn takes corrections`() =
+    fun `Skydive holds one live session without an assistant until its user ends it`() =
         runTest {
             val peer = ScreenSession()
             val coordinator = DeviceTaskCoordinator(createSkydive = { SkydiveTaskAgent(peer) }) { error("No text worker") }
@@ -229,15 +229,18 @@ class ThreadControllerTest {
             assertEquals("Use the timer", input.getValue("text").jsonPrimitive.content)
             peer.events.send("""{"type":"input.accepted","client_event_id":${input["event_id"]}}""")
             peer.events.send(
-                """{"type":"computer.commands","updates":[{"op":"ready","command_id":"a","command":{"type":"computer.click","x":160,"y":1200}}]}""",
+                """{"type":"computer.commands","updates":[{"op":"ready","command_id":"a","command":{"type":"computer.stop"}}]}""",
             )
+            runCurrent()
+            assertEquals(task.taskId, controller.state.value.skydiveTurnId)
+            controller.stopTask(task.taskId)
             advanceUntilIdle()
             assertTrue(peer.closed)
             assertNull(controller.state.value.skydiveTurnId)
             assertNull(coordinator.lease.owner)
             assertTrue(controller.taskSnapshots.value.isEmpty())
             assertEquals(TurnStatus.ANSWERED, store.turns(task.threadId).single().status)
-            assertTrue(answers.single().answer.contains("marked the task done"))
+            assertEquals("The Skydive session ended after 0 phone inputs.", answers.single().answer)
             val receipt = repository.history().single()
             assertEquals(InvocationStatus.COMPLETED, receipt.status)
             assertEquals(CapabilityRegistry.DEVICE_TASK, receipt.capabilityId)
@@ -260,6 +263,29 @@ class ThreadControllerTest {
                     .orEmpty()
                     .contains("no longer"),
             )
+        }
+
+    @Test
+    fun `voice first Skydive keeps the launch label local and accepts a typed follow up`() =
+        runTest {
+            val peer = ScreenSession()
+            val coordinator = DeviceTaskCoordinator(createSkydive = { SkydiveTaskAgent(peer) }) { error("No text worker") }
+            val registry = CapabilityRegistry(mapOf(CapabilityRegistry.DEVICE_TASK to coordinator), BundledCapabilities.definitions)
+            val controller = controller(FakeProvider(), registry, deviceTasks = coordinator)
+            runCurrent()
+            controller.submitSkydive(null, controller.state.value.threadId)
+            runCurrent()
+            val task = controller.taskSnapshots.value.single()
+            assertEquals("Start listening", task.request)
+            assertEquals("", peer.goal)
+            assertTrue(peer.sent.isEmpty())
+            controller.submitSkydive("Where is the timer?", task.threadId, task.taskId)
+            runCurrent()
+            assertEquals("Where is the timer?", schema(peer.sent.single()).getValue("text").jsonPrimitive.content)
+            controller.stopTask(task.taskId)
+            advanceUntilIdle()
+            assertTrue(peer.closed)
+            assertEquals(InvocationStatus.COMPLETED, repository.history().single().status)
         }
 
     @Test

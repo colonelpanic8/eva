@@ -78,6 +78,13 @@ class VoiceAccess {
 class VoiceAccessModel : ViewModel() {
     val access = VoiceAccess()
 
+    internal data class SkydiveStart(
+        val text: String?,
+        val threadId: String?,
+    )
+
+    internal var pendingSkydive: SkydiveStart? = null
+
     var surface by mutableStateOf(Launch.MANUAL)
 
     /** Retained so a rotation does not reopen the microphone for a launch already answered. */

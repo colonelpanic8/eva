@@ -304,6 +304,16 @@ class TurnWorkServiceTest {
             val details = notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString()
             assertTrue(details.contains("Sharing your screen with OpenAI"))
             assertFalse(details.contains("private goal"))
+            host.tasks = listOf(task.copy(progress = "Skydive · Listening and watching"))
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+            assertEquals(
+                "Listening and watching",
+                manager
+                    .getNotification(WORK_NOTIFICATION_ID)
+                    .extras
+                    .getCharSequence(Notification.EXTRA_TEXT)
+                    .toString(),
+            )
             host.tasks = listOf(task.copy(state = TaskState.ON_HOLD))
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
             val paused =
@@ -315,7 +325,7 @@ class TurnWorkServiceTest {
             assertTrue(paused.contains("Sharing paused"))
             assertEquals("conversation", shadowOf(notification.contentIntent).savedIntent.getStringExtra(WorkNotifications.EXTRA_THREAD_ID))
             val stop = notification.actions.single()
-            assertEquals("Stop Skydive", stop.title)
+            assertEquals("End Skydive", stop.title)
             controller.get().onStartCommand(shadowOf(stop.actionIntent).savedIntent, 0, 2)
             assertEquals("screen", host.stoppedTask)
             assertFalse(host.stopped)

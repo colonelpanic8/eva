@@ -1434,6 +1434,8 @@ data class DeviceTaskConfiguration(
     val reasoningEffort: String = "low",
     /** Skydive plans each input itself, so it has its own scale. Lower is faster. */
     val skydiveEffort: String = "low",
+    /** Sends the microphone during a Skydive session so requests can be spoken. */
+    val skydiveVoice: Boolean = true,
     /** Read only: obsolete execution caps are discarded when configuration is decoded. */
     @SerialName("maxSteps") val legacyMaxSteps: Int? = null,
     @SerialName("maxMillis") val legacyMaxMillis: Long? = null,

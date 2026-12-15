@@ -70,7 +70,7 @@ fun EvaApp(
     onStopAllWork: () -> Unit = {},
     onShareDiagnostics: (String) -> Unit = {},
     onSubmit: (String) -> Unit,
-    onSkydive: (String, String?, String?) -> Unit = { _, _, _ -> },
+    onSkydive: (String?, String?, String?) -> Unit = { _, _, _ -> },
     onAnswer: (String, String) -> Unit = { _, answer -> onSubmit(answer) },
     onConnect: () -> Unit = {},
     onVoice: () -> Unit = {},
@@ -131,6 +131,8 @@ fun EvaApp(
                     onSkydive = onSkydive,
                     signedInToChatGpt = settings.account != null,
                     screenControlEnabled = settings.screenControlEnabled,
+                    skydiveVoice = settings.deviceTask.skydiveVoice,
+                    skydiveInkAvailable = settings.skydiveInkAvailable,
                     skydiveSignIn = {
                         ChatGptSignIn(
                             settings.signIn,

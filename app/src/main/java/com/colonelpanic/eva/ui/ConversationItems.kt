@@ -109,6 +109,7 @@ internal fun EmptyConversation(
 @Composable
 internal fun SkydiveIntro(
     signedIn: Boolean,
+    voice: Boolean,
     signIn: @Composable () -> Unit,
     onSampleSelected: (String) -> Unit,
 ) {
@@ -118,18 +119,22 @@ internal fun SkydiveIntro(
     ) {
         Text("Control your phone", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
         Text(
-            "Describe what you want done. EVA moves to the background so Skydive can see and use the app underneath.",
+            if (voice) {
+                "Start listening to return to your last app. When Skydive is ready, ask a question or tell it what to do. You can keep talking."
+            } else {
+                "Send a request to return to your last app. Live microphone access is off in Screen control."
+            },
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Text(
-            "Keep your phone unlocked. Return to EVA to pause and give a correction.",
+            "Skydive writes replies on the screen. Keep your phone unlocked. Return to EVA to pause or type.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         if (signedIn) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("Open the Clock app", "Show the battery usage screen").forEach { sample ->
+                listOf("Explain this screen", "Open the Clock app").forEach { sample ->
                     SuggestionChip(onClick = { onSampleSelected(sample) }, label = { Text(sample) })
                 }
             }

@@ -36,6 +36,7 @@ import com.colonelpanic.eva.adapters.android.SpotifyQueueProvider
 import com.colonelpanic.eva.adapters.android.WhatsAppCallProvider
 import com.colonelpanic.eva.adapters.android.observeExtensionPackages
 import com.colonelpanic.eva.audio.AndroidPcmVoiceMedia
+import com.colonelpanic.eva.audio.MicrophonePermission
 import com.colonelpanic.eva.audio.RealtimeMediaConfig
 import com.colonelpanic.eva.audio.RealtimeMediaSession
 import com.colonelpanic.eva.audio.VoiceSessionHost
@@ -256,6 +257,10 @@ class EvaApplication :
     override fun stopAllWork() = controller.stopBackgroundTasks()
 
     override fun stopWork(taskId: String) = controller.stopTask(taskId)
+
+    override fun wantsMicrophone() =
+        capabilities.deviceTask.skydiveVoice && MicrophonePermission.isGranted(this) &&
+            controller.taskSnapshots.value.any { it.kind == TaskKind.SKYDIVE }
 
     override fun needsWorkCoverage(): Boolean =
         controller.needsWorkCoverage.value ||
@@ -526,6 +531,14 @@ class EvaApplication :
             client = portalHttp,
         )
 
+    private fun skydiveMicrophoneProblem(): String? =
+        when {
+            !capabilities.deviceTask.skydiveVoice -> "The microphone is off in Skydive's settings."
+            !MicrophonePermission.isGranted(this) -> "Allow EVA to use the microphone to talk to Skydive."
+            TurnWorkService.microphoneRefused -> "Android did not let EVA keep the microphone on in the background."
+            else -> null
+        }
+
     private fun createSkydiveAgent(): SkydiveTaskAgent {
         check(chatGpt.signedIn) { "Sign in to ChatGPT in Settings to use Skydive." }
         val options = capabilities.deviceTask
@@ -549,7 +562,7 @@ class EvaApplication :
                 drawing = skydiveInkAvailable(this),
             )
         return SkydiveTaskAgent(
-            AndroidSkydiveSession(this, mediaFactory, signaling, routes, wording, backgroundSince) {
+            AndroidSkydiveSession(this, mediaFactory, signaling, routes, backgroundSince, ::skydiveMicrophoneProblem) {
                 when {
                     !capabilities.screenControlEnabled -> "Screen control is off in EVA settings."
                     !chatGpt.signedIn -> "Skydive stopped because you signed out of ChatGPT."

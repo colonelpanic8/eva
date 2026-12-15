@@ -10,9 +10,9 @@ import android.graphics.Paint
 import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
+import android.widget.Toast
 import androidx.core.graphics.createBitmap
 import com.colonelpanic.eva.audio.webrtc.WebRtcMediaSessionFactory
-import com.colonelpanic.eva.conversation.prompt.Wording
 import com.colonelpanic.eva.devicecontrol.portal.CaptureRejected
 import com.colonelpanic.eva.devicecontrol.portal.PortalCommand
 import com.colonelpanic.eva.devicecontrol.portal.PortalTransport
@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.webrtc.JavaI420Buffer
 import org.webrtc.VideoFrame
@@ -49,8 +50,9 @@ internal class AndroidSkydiveSession(
     private val factory: WebRtcMediaSessionFactory,
     private val signaler: SkydiveSignaler,
     private val routes: List<ScreenRoute>,
-    private val wording: Wording = Wording.bundled,
     private val backgroundSince: StateFlow<Long?> = MutableStateFlow(0L),
+    /** Why the microphone cannot be sent right now, or null. */
+    private val microphone: () -> String? = { "This session has no microphone." },
     private val unavailable: () -> String?,
 ) : SkydiveSession {
     private val keyguard = checkNotNull(context.getSystemService(KeyguardManager::class.java))
@@ -60,7 +62,13 @@ internal class AndroidSkydiveSession(
     private lateinit var route: ScreenRoute
     private lateinit var display: SkydiveDisplay
     private lateinit var peer: SkydivePeer
+    private var announceListening = false
     override val backend get() = route.name
+
+    /** The audio module is chosen once per connection. */
+    @Volatile private var silent: String? = null
+    override val microphoneProblem
+        get() = silent ?: microphone() ?: "The microphone could not start.".takeIf { factory.screenMicrophoneFailed }
     override val events get() = peer.events
 
     @Volatile private var cursor: Point? = null
@@ -109,21 +117,32 @@ internal class AndroidSkydiveSession(
                 }
             }
             if (!::route.isInitialized) throw SkydiveFailure("Skydive could not read the screen. ${problems.joinToString(" ")}")
-            peer = SkydivePeer(factory.screenFactory)
+            silent = microphone()
+            if (goal.isBlank()) silent?.let { throw SkydiveFailure("$it Type a request to start Skydive.") }
+            peer = SkydivePeer(if (silent == null) factory.listeningScreenFactory else factory.screenFactory)
             peer.connect(signaler, goal, display)
+            announceListening = goal.isBlank()
             display
         }
 
     override suspend fun stream(): Unit =
         withContext(Dispatchers.Default) {
-            val video = ScreenVideo(display, wording)
+            val video = ScreenVideo(display)
+            // Mute immediately when EVA opens, even if a capture is still waiting on Portal.
+            val pauses =
+                launch(Dispatchers.Main.immediate) {
+                    backgroundSince.collect { background ->
+                        if (background == null) {
+                            peer.listen(false)
+                            frameFor = null
+                            clearInk()
+                        }
+                    }
+                }
+            var missedFrame = false
             try {
                 while (isActive) {
-                    val background =
-                        backgroundSince.value ?: run {
-                            withContext(Dispatchers.Main.immediate) { clearInk() }
-                            backgroundSince.filterNotNull().first()
-                        }
+                    val background = backgroundSince.value ?: backgroundSince.filterNotNull().first()
                     val generation = inputGeneration
                     val started = SystemClock.elapsedRealtime()
                     checkScreen()
@@ -133,13 +152,18 @@ internal class AndroidSkydiveSession(
                         } catch (error: CancellationException) {
                             throw error
                         } catch (error: CaptureRejected) {
-                            throw SkydiveFailure(
-                                if (error.secure) "This app protects its screen from capture." else "Portal refused screen capture.",
-                            )
+                            if (error.secure) throw SkydiveFailure("This app protects its screen from capture.")
+                            if (missedFrame) throw SkydiveFailure("Portal refused two consecutive screen captures.")
+                            // A transition can cost one screenshot. Suspend input until a new image arrives.
+                            missedFrame = true
+                            frameFor = null
+                            delay(400)
+                            continue
                         } catch (_: Exception) {
                             route.report("Screen capture failed.")
                             throw SkydiveFailure("${route.name} stopped providing screen frames.")
                         }
+                    missedFrame = false
                     frame.use {
                         currentCoroutineContext().ensureActive()
                         checkScreen()
@@ -148,7 +172,19 @@ internal class AndroidSkydiveSession(
                         if (backgroundSince.value == background && inputGeneration == generation) {
                             video.send(it.bitmap, cursor, peer)
                             sentGeneration = generation
-                            frameFor = background
+                            if (frameFor != background) {
+                                withContext(Dispatchers.Main.immediate) {
+                                    if (backgroundSince.value == background) {
+                                        frameFor = background
+                                        val problem = microphoneProblem
+                                        peer.listen(problem == null)
+                                        if (announceListening) {
+                                            Toast.makeText(app, problem ?: "Skydive is listening", Toast.LENGTH_SHORT).show()
+                                            announceListening = false
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                     // AccessibilityService screenshots are rate limited. The shell helper can run at video cadence.
@@ -156,22 +192,26 @@ internal class AndroidSkydiveSession(
                     delay(period - (SystemClock.elapsedRealtime() - started))
                 }
             } finally {
+                pauses.cancel()
                 video.close()
             }
         }
 
     override fun send(event: String) = peer.send(event)
 
-    override suspend fun draw(ink: SkydiveInk): Boolean =
+    override suspend fun draw(ink: SkydiveInk): String? =
         withContext(Dispatchers.Main.immediate) {
             if (ink == SkydiveInk.Clear) {
                 clearInk()
-                return@withContext true
+                return@withContext null
             }
-            if (Build.VERSION.SDK_INT < 26 || visibleSinceMillis == null || !skydiveInkAvailable(app)) return@withContext false
+            if (Build.VERSION.SDK_INT < 26 || !skydiveInkAvailable(app)) {
+                return@withContext "allow EVA to display over other apps to see Skydive's drawings"
+            }
+            if (visibleSinceMillis == null) return@withContext "EVA is open"
             checkScreen()
             val layer = overlay ?: SkydiveInkOverlay(app, display).also { overlay = it }
-            layer.apply(ink)
+            if (layer.apply(ink)) null else "Android refused the drawing overlay"
         }
 
     override fun moveCursor(
@@ -201,45 +241,19 @@ internal class AndroidSkydiveSession(
 
 /** Native libyuv converts RGBA directly from the reusable canvas. No frame is saved to disk. */
 private class ScreenVideo(
-    private val display: SkydiveDisplay,
-    private val wording: Wording,
+    display: SkydiveDisplay,
 ) {
-    private val image = createBitmap(display.width, display.videoHeight)
+    private val image = createBitmap(display.width, display.height)
     private val canvas = Canvas(image)
     private val rgba = ByteBuffer.allocateDirect(image.byteCount)
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
-    private val label =
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            textAlign = Paint.Align.CENTER
-            isFakeBoldText = true
-        }
-
-    private fun button(
-        start: Int,
-        color: Int,
-        text: String,
-    ) {
-        val inset = SkydiveDisplay.BUTTON_INSET.toFloat()
-        val half = image.width / 2f
-        label.color = color
-        canvas.drawRoundRect(start + inset, display.height + inset, start + half - inset, image.height - inset, 16f, 16f, label)
-        label.color = Color.WHITE
-        label.textSize = 36f
-        val available = half - inset * 4
-        if (label.measureText(text) > available) label.textSize *= available / label.measureText(text)
-        val baseline = display.height + SkydiveDisplay.BAR_HEIGHT / 2f - (label.ascent() + label.descent()) / 2
-        canvas.drawText(text, start + half / 2, baseline, label)
-    }
 
     fun send(
         bitmap: Bitmap,
         pointer: Point?,
         peer: SkydivePeer,
     ) {
-        canvas.drawColor(Color.rgb(20, 25, 35))
-        canvas.drawBitmap(bitmap, null, android.graphics.Rect(0, 0, image.width, display.height), null)
-        button(0, Color.rgb(0, 126, 70), wording.message("skydive.done"))
-        button(image.width / 2, Color.rgb(150, 50, 38), wording.message("skydive.blocked"))
+        canvas.drawBitmap(bitmap, null, android.graphics.Rect(0, 0, image.width, image.height), null)
         pointer?.let {
             paint.color = Color.BLACK
             paint.strokeWidth = 4f

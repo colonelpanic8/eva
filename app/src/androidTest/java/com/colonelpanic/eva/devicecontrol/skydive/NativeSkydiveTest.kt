@@ -7,6 +7,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
+import android.media.AudioFormat
 import android.os.Build
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
@@ -23,12 +24,14 @@ import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
 import com.colonelpanic.eva.EvaApplication
 import com.colonelpanic.eva.MainActivity
+import com.colonelpanic.eva.audio.MicrophonePermission
 import com.colonelpanic.eva.audio.webrtc.WebRtcMediaSessionFactory
 import com.colonelpanic.eva.capability.InvocationStatus
 import com.colonelpanic.eva.conversation.TaskState
 import com.colonelpanic.eva.conversation.TurnStatus
 import com.colonelpanic.eva.conversation.prompt.Wording
 import com.colonelpanic.eva.devicecontrol.ShizukuPortalTransport
+import com.colonelpanic.eva.devicecontrol.TaskResult
 import com.colonelpanic.eva.devicecontrol.TaskStatus
 import com.colonelpanic.eva.devicecontrol.portal.PortalBackend
 import com.colonelpanic.eva.devicecontrol.portal.PortalClient
@@ -40,6 +43,7 @@ import com.colonelpanic.eva.providers.openai.SkydiveSignaling
 import com.colonelpanic.eva.providers.subscriptionAccess
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -56,6 +60,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /** Screen capture and real input are confined to the separately opted-in emulator fixture. */
 @RunWith(AndroidJUnit4::class)
@@ -74,6 +80,18 @@ class NativeSkydiveTest {
             backgroundSince = backgroundSince,
             unavailable = { null },
         )
+
+    /** A live session ends when its user does, so a test ends it once the screen shows the result. */
+    private suspend fun SkydiveTaskAgent.runUntil(
+        goal: String,
+        shown: suspend () -> Boolean,
+    ): TaskResult =
+        coroutineScope {
+            val result = async { run(goal) {} }
+            while (!result.isCompleted && !shown()) delay(50)
+            cancel()
+            result.await()
+        }
 
     @Test
     fun androidOfferHasSilentAudioSendOnlyAvcAndData() {
@@ -105,7 +123,9 @@ class NativeSkydiveTest {
         val result =
             runBlocking {
                 withTimeout(90_000) {
-                    SkydiveTaskAgent(connection).run("Tap the blue button shown at each step until the screen says ALL DONE.") {}
+                    SkydiveTaskAgent(connection).runUntil("Tap the blue button shown at each step until the screen says ALL DONE.") {
+                        sandbox.step == 2
+                    }
                 }
             }
         val times = sandbox.taps.map { it - start }
@@ -144,7 +164,7 @@ class NativeSkydiveTest {
                             backgroundSince.value = System.currentTimeMillis()
                         }
                     }
-                    agent.run("Tap Blue on both steps until the screen says ALL DONE.") {}
+                    agent.runUntil("Tap Blue on both steps until the screen says ALL DONE.") { sandbox.step == 2 }
                 }
             }
         val times = sandbox.taps.map { it - start }
@@ -173,11 +193,18 @@ class NativeSkydiveTest {
         check(!app.chatGpt.signedIn || runBlocking { app.chatGpt.current() == emptyAccount }) {
             "Use a signed-out test emulator. This UI test installs a temporary empty account."
         }
+        val configurator = Configurator.getInstance()
+        val automationFlags = configurator.uiAutomationFlags
+        configurator.setUiAutomationFlags(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
         val device = UiDevice.getInstance(instrumentation)
         val controller = app.controller
+        val originalToken = app.capabilities.portalToken()
         runBlocking { lease.acquire("test-holder") }
         try {
-            // Enable the real composer without giving the test any credentials or a device lease.
+            // The lease blocks capture. The composer still requires one configured route.
+            if (originalToken == null && "portal" in app.capabilities.deviceTask.backends) {
+                app.capabilities.savePortalToken(portalToken())
+            }
             app.chatGpt.save(emptyAccount)
             ActivityScenario.launch(MainActivity::class.java).use {
                 runBlocking {
@@ -196,7 +223,7 @@ class NativeSkydiveTest {
 
                         fun stop() =
                             notifications.activeNotifications.firstNotNullOfOrNull { notification ->
-                                notification.notification.actions?.firstOrNull { it.title.toString() == "Stop Skydive" }
+                                notification.notification.actions?.firstOrNull { it.title.toString() == "End Skydive" }
                             }
                         while (stop() == null) delay(50)
                         checkNotNull(stop()).actionIntent.send()
@@ -225,6 +252,8 @@ class NativeSkydiveTest {
                     ?.let(controller::stopTask)
             }
             app.chatGpt.clear()
+            if (originalToken == null) app.capabilities.savePortalToken("")
+            configurator.setUiAutomationFlags(automationFlags)
             // Instrumentation may kill the process before the account store's asynchronous removal reaches disk.
             app.getSharedPreferences("eva.secrets", Context.MODE_PRIVATE).edit(commit = true) {}
             lease.release("test-holder")
@@ -252,9 +281,9 @@ class NativeSkydiveTest {
         val android = AndroidSkydiveSession(app, WebRtcMediaSessionFactory(app), signaling, listOf(ScreenRoute("portal", noInput))) { null }
         val screen =
             object : SkydiveSession by android {
-                override suspend fun draw(ink: SkydiveInk): Boolean =
-                    android.draw(ink).also { shown ->
-                        if (shown && ink is SkydiveInk.Mark) drawing.trySend(ink)
+                override suspend fun draw(ink: SkydiveInk): String? =
+                    android.draw(ink).also { problem ->
+                        if (problem == null && ink is SkydiveInk.Mark) drawing.trySend(ink)
                     }
             }
         val automation = instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
@@ -301,16 +330,205 @@ class NativeSkydiveTest {
                         // Wait for the new annotation before ending the recording.
                     }
                     delay(3_000)
+                    assertTrue("The session ended by itself.", result.isActive)
                 } finally {
                     agent.cancel()
-                    result.await()
+                    val ended = result.await()
+                    instrumentation.sendStatus(
+                        0,
+                        Bundle().apply { putString("skydive", "${ended.summary} Refused: ${agent.steps.map { it.detail }}") },
+                    )
                 }
             }
         }
     }
 
     @Test
-    fun liveDarkThemeFromComposerOnDedicatedEmulator() {
+    fun liveQuestionIsAnsweredOnScreenAndTheSessionTakesAFollowUp() {
+        val args = InstrumentationRegistry.getArguments()
+        assumeTrue(args.getString("evaLiveSkydive") == "true" && args.getString("evaSkydiveFixture") == "true")
+        assumeTrue(Build.MODEL.startsWith("sdk_gphone"))
+        check(skydiveInkAvailable(app)) { "Grant EVA Debug display-over-other-apps permission on the test emulator." }
+        val token = portalToken()
+        val portal = PortalClient(token = { token })
+        val inspector = PortalBackend(portal, backend = "portal")
+        val replies = Channel<String>(Channel.UNLIMITED)
+        val signaling = SkydiveSignaling(subscriptionAccess(args, app), Wording.bundled, "low", drawing = true)
+        val android = AndroidSkydiveSession(app, WebRtcMediaSessionFactory(app), signaling, listOf(ScreenRoute("portal", portal))) { null }
+        val screen =
+            object : SkydiveSession by android {
+                override suspend fun draw(ink: SkydiveInk): String? =
+                    android.draw(ink).also { problem ->
+                        if (problem == null) (ink as? SkydiveInk.Mark)?.label?.let(replies::trySend)
+                    }
+            }
+        val agent = SkydiveTaskAgent(screen)
+        runBlocking {
+            withTimeout(80_000) {
+                check(inspector.observe().elements.any { it.text == "Count: 0" }) { "Reset the fixture before testing." }
+                val result = async { agent.run("What number is the counter on this screen showing?") {} }
+                try {
+                    val first = replies.receive()
+                    delay(4_000)
+                    assertTrue("The session ended by itself.", result.isActive)
+                    agent.revise("Tap Increment counter once, then tell me the new number.")
+                    var second = replies.receive()
+                    while (inspector.observe().elements.none { it.text == "Count: 1" } || "1" !in second) second = replies.receive()
+                    delay(3_000)
+                    assertTrue("The session ended by itself.", result.isActive)
+                    instrumentation.sendStatus(0, Bundle().apply { putString("skydive", "Replies: [$first] then [$second]") })
+                } finally {
+                    agent.cancel()
+                    val ended = result.await()
+                    instrumentation.sendStatus(
+                        0,
+                        Bundle().apply { putString("skydive", "${ended.summary} Steps: ${agent.steps.map { it.detail }}") },
+                    )
+                    assertEquals(TaskStatus.COMPLETED, ended.status)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun liveDarkThemeFromComposerOnDedicatedEmulator() =
+        liveComposer("Turn on Dark theme in Android Settings.", "com.android.settings") {
+            it.executeShellCommand("cmd uimode night").trim() == "Night mode: yes"
+        }
+
+    /** Replaces every microphone sample with 48 kHz mono PCM or silence. No typed messages or retries. */
+    @Test
+    fun liveSpokenRequestAndFollowUpOnDedicatedEmulator() {
+        val args = InstrumentationRegistry.getArguments()
+        assumeTrue(args.getString("evaLiveSkydive") == "true" && args.getString("evaSkydiveFixture") == "true")
+        assumeTrue(Build.MODEL.startsWith("sdk_gphone") && args.getString("evaSpeechFixture") == "true")
+        check(MicrophonePermission.isGranted(app) && skydiveInkAvailable(app)) { "Grant microphone and overlay access to EVA Debug." }
+        val automation = instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
+
+        fun clip(name: String): ByteArray {
+            val pipe = automation.executeShellCommand("cat /data/local/tmp/eva-$name.pcm")
+            return ParcelFileDescriptor.AutoCloseInputStream(pipe).use { it.readBytes() }.also {
+                require(it.size in 96_000..1_920_000 && it.size % 2 == 0)
+            }
+        }
+        val tap = clip("tap")
+        val ask = clip("ask")
+        val speech = AtomicReference(java.nio.ByteBuffer.allocate(0))
+        val formatValid = AtomicBoolean(true)
+        val media =
+            WebRtcMediaSessionFactory(
+                app,
+                screenSpeech = { buffer, format, channels, rate, bytes, timestamp ->
+                    if (format != AudioFormat.ENCODING_PCM_16BIT || channels != 1 || rate != 48_000) formatValid.set(false)
+                    val audio = speech.get()
+                    buffer.clear()
+                    repeat(bytes) { buffer.put(if (audio.hasRemaining()) audio.get() else 0) }
+                    buffer.rewind()
+                    timestamp
+                },
+            )
+        val token = portalToken()
+        val portal = PortalClient(token = { token })
+        val inspector = PortalBackend(portal, backend = "portal")
+        val signaling = SkydiveSignaling(subscriptionAccess(args, app), Wording.bundled, "low", drawing = true)
+        val guarded =
+            object : PortalTransport by portal {
+                override suspend fun command(command: PortalCommand) {
+                    val screen = inspector.observe()
+                    check(screen.packageName == "com.colonelpanic.eva.devicefixture" && command.method == "tap")
+                    val button = screen.elements.single { it.contentDescription == "probe-increment" }.bounds
+                    check(
+                        command.params
+                            .getValue("x")
+                            .jsonPrimitive.int in button.left until button.right,
+                    )
+                    check(
+                        command.params
+                            .getValue("y")
+                            .jsonPrimitive.int in button.top until button.bottom,
+                    )
+                    check(screen.elements.any { it.text == "Count: 0" })
+                    portal.command(command)
+                }
+            }
+        val android = AndroidSkydiveSession(app, media, signaling, listOf(ScreenRoute("portal", guarded)), microphone = { null }) { null }
+        val labels = Channel<String>(Channel.UNLIMITED)
+        val screen =
+            object : SkydiveSession by android {
+                override suspend fun draw(ink: SkydiveInk): String? =
+                    android.draw(ink).also { problem ->
+                        if (problem == null) (ink as? SkydiveInk.Mark)?.label?.let(labels::trySend)
+                    }
+            }
+        val agent = SkydiveTaskAgent(screen)
+        val listening = MutableStateFlow(false)
+        runBlocking {
+            withTimeout(75_000) {
+                val initial = inspector.observe()
+                check(initial.packageName == "com.colonelpanic.eva.devicefixture" && initial.elements.any { it.text == "Count: 0" })
+                val result =
+                    async {
+                        agent.run("") { progress ->
+                            if (progress.message == "Skydive · Listening and watching") listening.value = true
+                        }
+                    }
+                try {
+                    listening.first { it }
+                    delay(3_000)
+                    check(agent.steps.isEmpty()) { "Skydive acted before the first spoken request." }
+                    val start = SystemClock.elapsedRealtime()
+                    instrumentation.sendStatus(0, Bundle().apply { putString("skydive", "Tap audio at $start ms") })
+                    speech.set(java.nio.ByteBuffer.wrap(tap))
+                    while (inspector.observe().elements.none { it.text == "Count: 1" }) delay(100)
+                    val elapsed = SystemClock.elapsedRealtime() - start
+                    delay(4_000)
+                    assertTrue(result.isActive && !speech.get().hasRemaining())
+                    while (labels.tryReceive().isSuccess) Unit
+                    val second = SystemClock.elapsedRealtime()
+                    instrumentation.sendStatus(0, Bundle().apply { putString("skydive", "Question audio at $second ms") })
+                    speech.set(java.nio.ByteBuffer.wrap(ask))
+                    val one = Regex("""\b(1|one)\b""", RegexOption.IGNORE_CASE)
+                    var reply = labels.receive()
+                    while (!one.containsMatchIn(reply)) reply = labels.receive()
+                    val answered = SystemClock.elapsedRealtime() - second
+                    delay(3_000)
+                    assertTrue(result.isActive && formatValid.get())
+                    assertEquals(1, agent.effects)
+                    assertEquals(0L, agent.revision)
+                    instrumentation.sendStatus(
+                        0,
+                        Bundle().apply {
+                            putString(
+                                "skydive",
+                                "Spoken tap in $elapsed ms. Spoken follow-up drew [$reply] in $answered ms.",
+                            )
+                        },
+                    )
+                } finally {
+                    agent.cancel()
+                    val ended = result.await()
+                    instrumentation.sendStatus(
+                        0,
+                        Bundle().apply { putString("skydive", "${ended.summary} Steps: ${agent.steps.map { it.detail }}") },
+                    )
+                }
+            }
+        }
+    }
+
+    @Test
+    fun liveListeningFromComposerOnDedicatedEmulator() =
+        liveComposer(null, "com.colonelpanic.eva.devicefixture") {
+            app.controller.taskSnapshots.value
+                .singleOrNull()
+                ?.progress == "Skydive · Listening and watching"
+        }
+
+    private fun liveComposer(
+        goal: String?,
+        target: String,
+        shown: (UiDevice) -> Boolean,
+    ) {
         val args = InstrumentationRegistry.getArguments()
         assumeTrue(args.getString("evaLiveSkydive") == "true" && args.getString("evaSkydiveFixture") == "true")
         assumeTrue(Build.MODEL.startsWith("sdk_gphone"))
@@ -320,12 +538,9 @@ class NativeSkydiveTest {
         configurator.setUiAutomationFlags(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
         val device = UiDevice.getInstance(instrumentation)
         val controller = app.controller
-        val goal = "Turn on Dark theme in Android Settings."
-
-        fun nightMode() = device.executeShellCommand("cmd uimode night").trim()
         try {
-            check(nightMode() == "Night mode: no") { "Set the emulator to light theme to start." }
-            check(device.currentPackageName == "com.android.settings") { "Open the Android Settings home screen before the test." }
+            check(device.currentPackageName == target) { "Open $target on the emulator before the test." }
+            check(!shown(device)) { "Reset the emulator to the starting state." }
             app.capabilities.saveDeviceTask(app.capabilities.deviceTask.copy(backends = listOf("portal"), reasoningEffort = "low"))
             app.capabilities.saveScreenControl(true)
             app.capabilities.savePortalToken(portalToken())
@@ -339,24 +554,48 @@ class NativeSkydiveTest {
             }
             ActivityScenario.launch(MainActivity::class.java).use {
                 runBlocking {
-                    withTimeout(55_000) {
+                    withTimeout(100_000) {
                         checkNotNull(device.wait(Until.findObject(By.text("Skydive")), 10_000)).click()
-                        checkNotNull(device.wait(Until.findObject(By.clazz("android.widget.EditText").enabled(true)), 8_000)).text = goal
-                        delay(1_400)
+                        val launch =
+                            if (goal == null) {
+                                checkNotNull(device.wait(Until.findObject(By.text("Start listening").enabled(true)), 8_000))
+                            } else {
+                                checkNotNull(device.wait(Until.findObject(By.clazz("android.widget.EditText").enabled(true)), 8_000)).text =
+                                    goal
+                                delay(1_400)
+                                checkNotNull(device.wait(Until.findObject(By.desc("Send").enabled(true)), 5_000))
+                            }
                         val start = SystemClock.elapsedRealtime()
-                        checkNotNull(device.wait(Until.findObject(By.desc("Send").enabled(true)), 5_000)).click()
+                        launch.click()
                         val task = controller.taskSnapshots.first { it.isNotEmpty() }.single()
-                        assertEquals(goal, task.request)
+                        assertEquals(goal ?: "Start listening", task.request)
                         app.backgroundSince.first { it != null }
-                        controller.taskSnapshots.first { tasks -> tasks.none { it.taskId == task.taskId } }
+                        val said = mutableSetOf<String>()
+                        while (!shown(device)) {
+                            controller.taskSnapshots.value
+                                .singleOrNull()
+                                ?.progress
+                                ?.let(said::add)
+                            delay(100)
+                        }
                         val elapsed = SystemClock.elapsedRealtime() - start
+                        delay(3_000)
+                        val live = controller.taskSnapshots.value.single { it.taskId == task.taskId }
+                        val notifications = app.getSystemService(NotificationManager::class.java)
+                        val stop =
+                            notifications.activeNotifications.firstNotNullOfOrNull { notification ->
+                                notification.notification.actions?.firstOrNull { it.title.toString() == "End Skydive" }
+                            }
+                        checkNotNull(stop) { "Missing End Skydive action" }.actionIntent.send()
+                        controller.taskSnapshots.first { tasks -> tasks.none { it.taskId == task.taskId } }
                         val receipt = app.invocations.history().single { it.turnId == task.taskId }
                         assertEquals(receipt.message, InvocationStatus.COMPLETED, receipt.status)
-                        assertEquals("Night mode: yes", nightMode())
-                        assertEquals("com.android.settings", device.currentPackageName)
+                        assertEquals(target, device.currentPackageName)
                         instrumentation.sendStatus(
                             0,
-                            Bundle().apply { putString("skydive", "Dark theme enabled in $elapsed ms. ${receipt.message}") },
+                            Bundle().apply {
+                                putString("skydive", "Shown in $elapsed ms. Progress: $said then ${live.progress}. ${receipt.message}")
+                            },
                         )
                         delay(2_000)
                     }
@@ -466,7 +705,17 @@ class NativeSkydiveTest {
             val start = SystemClock.elapsedRealtime()
             val result =
                 withTimeout(45_000) {
-                    agent.run(goal) {}
+                    agent.runUntil(goal) {
+                        val screen = fixture().elements
+                        if (typing) {
+                            screen
+                                .first {
+                                    it.contentDescription == target
+                                }.text == sample
+                        } else {
+                            screen.any { it.text == "Count: 1" }
+                        }
+                    }
                 }
             val elapsed = SystemClock.elapsedRealtime() - start
             instrumentation.sendStatus(0, Bundle().apply { putString("skydive", "$backend fixture in $elapsed ms. ${result.summary}") })

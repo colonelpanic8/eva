@@ -16,7 +16,7 @@ class SkydiveCommandsTest {
     private fun input(body: String) = (parse(body) as ScreenCommand.Input).command
 
     @Test
-    fun `drag and long press use the dimensions of the phone portion of the frame`() {
+    fun `drag and long press scale image pixels to the phone screen`() {
         parse("""{"type":"computer.move","x":{"absolute":160},"y":{"absolute":576}}""")
         assertEquals(
             PrimitivePlanner.swipe(Point(270, 960), Point(270, 960), PrimitivePlanner.LONG_PRESS_MS),
@@ -77,7 +77,6 @@ class SkydiveCommandsTest {
         )) {
             assertTrue(chord, runCatching { parse(chord) }.exceptionOrNull() is IllegalArgumentException)
         }
-        assertEquals(ScreenCommand.Blocked, parse("""{"type":"computer.click","x":480,"y":1200}"""))
         assertEquals(ScreenCommand.Move, parse("""{"type":"computer.release","key":"cmd"}"""))
         assertEquals(PrimitivePlanner.inputCommand("a", false), input("""{"type":"computer.press","key":"a"}"""))
         assertTrue(runCatching { parse("""{"type":"computer.hotkey","keys":["cmd","a"]}""") }.isFailure)
@@ -92,17 +91,45 @@ class SkydiveCommandsTest {
         val mark = stroke.ink as SkydiveInk.Mark
         assertEquals(listOf(InkPoint(120f, 240f), InkPoint(160f, 320f), InkPoint(180f, 320f)), mark.points)
         assertEquals(SkydiveInk.Clear, (parse("""{"type":"annotations.clear"}""") as ScreenCommand.Draw).ink)
-        assertTrue(runCatching { parse("""{"type":"computer.ink","tool":"pen2","points":["+40,+80"]}""") }.isFailure)
+        val refused = runCatching { parse("""{"type":"computer.ink","tool":"pen2","points":["+40,+80"]}""") }.exceptionOrNull()
+        assertEquals("a relative point with nothing drawn before it", (refused as SkydiveRejected).reason)
     }
 
     @Test
-    fun `the video only bar is never mapped to a physical tap or drag`() {
-        assertEquals(ScreenCommand.Done, parse("""{"type":"computer.click","x":160,"y":1200}"""))
-        assertEquals(ScreenCommand.Blocked, parse("""{"type":"computer.click","x":480,"y":1200}"""))
+    fun `a reply is drawn from any anchor the service gives it`() {
+        fun mark(body: String) = (parse(body) as ScreenCommand.Draw).ink as SkydiveInk.Mark
+        // A first label placed relative to the outline drawn just before it.
+        mark("""{"type":"computer.ink","tool":"pen","points":["100,200","300,200"]}""")
+        assertEquals(
+            listOf(InkPoint(300f, 240f)),
+            mark("""{"type":"computer.ink","tool":"text1","text":"Here","points":["+0,+40"]}""").points,
+        )
+        assertEquals(
+            SkydiveInk.Mark(listOf(InkPoint(40f, 90f)), 26f, "primary", "Tap the gear"),
+            mark("""{"type":"computer.ink","tool":"text1","text":"Tap the gear","points":[40,90]}"""),
+        )
+        assertEquals(listOf(InkPoint(12f, 34f)), mark("""{"type":"computer.ink","tool":"text","text":"Hi","x":12,"y":34}""").points)
+        assertEquals("Here", mark("""{"type":"computer.ink","text":"Here","size":"medium","points":["30,90"]}""").label)
+        assertEquals("Wi-Fi", mark("""{"type":"computer.ink","tool":"callout","label":"Wi-Fi","at":{"x":5,"y":6}}""").label)
+        // An unknown stroke tool still draws, far outside the frame and at any size.
+        val stroke = mark("""{"type":"computer.ink","tool":"highlighter","size":90000,"points":[[-900,5000],[20,30]]}""")
+        assertEquals(null, stroke.label)
+        assertEquals(2304f, stroke.size)
+        for ((body, reason) in listOf(
+            """{"type":"computer.ink","tool":"text1","points":["1,2"]}""" to "a label without text",
+            """{"type":"computer.ink","tool":"pen"}""" to "ink without points",
+            """{"type":"computer.ink","tool":"pen","points":["1;2"]}""" to "a point that is not an x,y pair",
+        )) {
+            assertEquals(reason, (runCatching { parse(body) }.exceptionOrNull() as SkydiveRejected).reason)
+        }
+    }
+
+    @Test
+    fun `only hangup ends the session and malformed or off screen input is refused`() {
+        assertEquals(ScreenCommand.Finished, parse("""{"type":"computer.stop"}"""))
+        assertEquals(ScreenCommand.Hangup, parse("""{"type":"computer.hangup"}"""))
         for (json in listOf(
-            """{"type":"computer.drag","x":40,"y":100}""",
-            """{"type":"computer.scroll","dy":75}""",
-            """{"type":"computer.click","x":320,"y":1200}""",
+            """{"type":"computer.click","x":320,"y":1152}""",
             """{"type":"computer.click","x":641,"y":42}""",
             """{"type":"computer.click","x":2}""",
             """{"type":"computer.click","button":false}""",
