@@ -4,6 +4,21 @@ All notable changes to EVA will be documented here.
 
 ## [Unreleased]
 
+## [0.76.0] - 2026-12-14
+
+### Added
+
+- Tap **Start listening** in Skydive and keep speaking to give new requests.
+  Skydive answers on screen. Turn off live audio in **Settings → Screen
+  control → Talk to Skydive** to use typed requests only.
+
+### Fixed
+
+- Finishing a request no longer closes Skydive. Use **End Skydive** in the
+  notification to stop.
+- More labels and outlines render correctly. Skydive tolerates a missed
+  Portal screenshot and explains skipped drawings in the receipt.
+
 ## [0.75.0] - 2026-12-14
 
 ### Added
