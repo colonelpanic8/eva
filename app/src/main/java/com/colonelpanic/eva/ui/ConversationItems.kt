@@ -128,7 +128,7 @@ internal fun SkydiveIntro(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Text(
-            "Skydive writes replies on the screen. Keep your phone unlocked. Return to EVA to pause or type.",
+            "Keep your phone unlocked. Return to EVA to pause, read the latest reply or type a follow-up.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

@@ -17,6 +17,7 @@ import com.colonelpanic.eva.devicecontrol.portal.CaptureRejected
 import com.colonelpanic.eva.devicecontrol.portal.PortalCommand
 import com.colonelpanic.eva.devicecontrol.portal.PortalTransport
 import com.colonelpanic.eva.devicecontrol.proto.Point
+import com.colonelpanic.eva.diagnostics.EvaTrace
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -63,6 +64,12 @@ internal class AndroidSkydiveSession(
     private lateinit var display: SkydiveDisplay
     private lateinit var peer: SkydivePeer
     private var announceListening = false
+    private var serviceLabel: String? = null
+    private val level = { factory.screenLevel.level }
+    private var submittedFrames = 0
+
+    @Volatile override var streamProblem: String? = null
+        private set
     override val backend get() = route.name
 
     /** The audio module is chosen once per connection. */
@@ -75,14 +82,23 @@ internal class AndroidSkydiveSession(
 
     @Volatile private var frameFor: Long? = null
     override val visibleSinceMillis: Long? get() = backgroundSince.value?.takeIf { it == frameFor }
+    override val overlayProblem: String?
+        get() =
+            when {
+                backgroundSince.value == null -> "EVA is open"
+                !skydiveInkAvailable(app) -> "allow EVA to display over other apps to see Skydive's drawings"
+                else -> null
+            }
 
     @Volatile private var inputGeneration = 0L
 
     @Volatile private var sentGeneration = -1L
     override val frameAfterInput get() = sentGeneration == inputGeneration
 
-    private fun clearInk() {
-        if (Build.VERSION.SDK_INT >= 26) overlay?.clear()
+    private fun hideOverlay() {
+        if (Build.VERSION.SDK_INT >= 26) overlay?.close()
+        overlay = null
+        serviceLabel = null
     }
 
     private fun checkScreen() {
@@ -121,6 +137,14 @@ internal class AndroidSkydiveSession(
             if (goal.isBlank()) silent?.let { throw SkydiveFailure("$it Type a request to start Skydive.") }
             peer = SkydivePeer(if (silent == null) factory.listeningScreenFactory else factory.screenFactory)
             peer.connect(signaler, goal, display)
+            EvaTrace.info(
+                "skydive.connected",
+                "backend" to backend,
+                "width" to display.width,
+                "height" to display.height,
+                "microphone" to (silent == null),
+                "overlay" to skydiveInkAvailable(app),
+            )
             announceListening = goal.isBlank()
             display
         }
@@ -135,7 +159,7 @@ internal class AndroidSkydiveSession(
                         if (background == null) {
                             peer.listen(false)
                             frameFor = null
-                            clearInk()
+                            hideOverlay()
                         }
                     }
                 }
@@ -171,20 +195,9 @@ internal class AndroidSkydiveSession(
                         // WebRTC timestamps the submitted frame. A slow capture spanning a tap can still show the old screen.
                         if (backgroundSince.value == background && inputGeneration == generation) {
                             video.send(it.bitmap, cursor, peer)
+                            submittedFrames++
                             sentGeneration = generation
-                            if (frameFor != background) {
-                                withContext(Dispatchers.Main.immediate) {
-                                    if (backgroundSince.value == background) {
-                                        frameFor = background
-                                        val problem = microphoneProblem
-                                        peer.listen(problem == null)
-                                        if (announceListening) {
-                                            Toast.makeText(app, problem ?: "Skydive is listening", Toast.LENGTH_SHORT).show()
-                                            announceListening = false
-                                        }
-                                    }
-                                }
-                            }
+                            updateStream(background, started)
                         }
                     }
                     // AccessibilityService screenshots are rate limited. The shell helper can run at video cadence.
@@ -199,16 +212,65 @@ internal class AndroidSkydiveSession(
 
     override fun send(event: String) = peer.send(event)
 
+    private var sampleAt = 0L
+    private var warnAfter = 0L
+    private var microphoneIssue: String? = null
+
+    private suspend fun updateStream(
+        background: Long,
+        now: Long,
+    ) {
+        val resuming = frameFor != background
+        val previousIssue = microphoneIssue
+        if (resuming || now >= sampleAt) {
+            sampleAt = now + 2_000
+            peer.sampleMedia()
+            microphoneIssue = microphoneProblem
+        }
+        val problem = microphoneIssue
+        val changed = resuming || previousIssue != problem
+        // The connection starts muted. The first WebRTC sample can predate speech.
+        if (changed) warnAfter = now + 5_000
+        val stats = peer.mediaStats?.takeIf { now >= warnAfter }
+        val warning = stats?.problem(problem == null, factory.screenLevel.hasSignal)
+        if (!changed && streamProblem == warning) return
+        withContext(Dispatchers.Main.immediate) {
+            if (backgroundSince.value != background) return@withContext
+            frameFor = background
+            streamProblem = warning
+            peer.listen(problem == null)
+            val shown = updateIndicator(listening = problem == null)
+            if (announceListening && (!shown || problem != null)) {
+                val cue = problem ?: "Skydive is listening. Read replies in EVA or its notification."
+                Toast.makeText(app, cue, Toast.LENGTH_LONG).show()
+            }
+            announceListening = false
+        }
+    }
+
+    private fun updateIndicator(listening: Boolean = microphoneProblem == null): Boolean {
+        if (Build.VERSION.SDK_INT < 26 || overlayProblem != null) return false
+        val layer = overlay ?: SkydiveInkOverlay(app, display).also { overlay = it }
+        return layer.status(serviceLabel ?: streamProblem, level.takeIf { listening })
+    }
+
+    override suspend fun showLabel(text: String?) {
+        withContext(Dispatchers.Main.immediate) {
+            if (overlayProblem != null) return@withContext
+            checkScreen()
+            serviceLabel = text
+            updateIndicator()
+        }
+    }
+
     override suspend fun draw(ink: SkydiveInk): String? =
         withContext(Dispatchers.Main.immediate) {
             if (ink == SkydiveInk.Clear) {
-                clearInk()
+                if (Build.VERSION.SDK_INT >= 26) overlay?.apply(ink)
                 return@withContext null
             }
-            if (Build.VERSION.SDK_INT < 26 || !skydiveInkAvailable(app)) {
-                return@withContext "allow EVA to display over other apps to see Skydive's drawings"
-            }
-            if (visibleSinceMillis == null) return@withContext "EVA is open"
+            overlayProblem?.let { return@withContext it }
+            if (Build.VERSION.SDK_INT < 26) return@withContext "Skydive drawings require Android 8 or later"
             checkScreen()
             val layer = overlay ?: SkydiveInkOverlay(app, display).also { overlay = it }
             if (layer.apply(ink)) null else "Android refused the drawing overlay"
@@ -229,12 +291,20 @@ internal class AndroidSkydiveSession(
     }
 
     override suspend fun close() {
-        withContext(Dispatchers.Main.immediate) {
-            clearInk()
-            overlay = null
-        }
+        withContext(Dispatchers.Main.immediate) { hideOverlay() }
         withContext(Dispatchers.Default) {
-            if (::peer.isInitialized) peer.close()
+            if (::peer.isInitialized) {
+                val stats = peer.mediaStats
+                EvaTrace.info(
+                    "skydive.media",
+                    "framesSubmitted" to submittedFrames,
+                    "framesSent" to stats?.sentFrames,
+                    "audioPackets" to stats?.sentAudioPackets,
+                    "audioSignal" to stats?.hasAudioSignal,
+                    "microphoneFailed" to factory.screenMicrophoneFailed,
+                )
+                peer.close()
+            }
         }
     }
 }

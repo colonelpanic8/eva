@@ -708,6 +708,7 @@ class ThreadController(
                         entries = it.entries.withLiveSteps(owned),
                         deviceTaskActive = owned != null,
                         deviceTaskProgress = owned?.progress?.let { progress -> progress.message ?: progressLabel(progress.phase) },
+                        skydiveReply = owned?.progress?.screenReply,
                     )
                 }
             }
@@ -827,6 +828,7 @@ class ThreadController(
                     foregroundWorking = false,
                     deviceTaskActive = false,
                     skydiveTurnId = null,
+                    skydiveReply = null,
                 )
             }
             return
@@ -841,6 +843,13 @@ class ThreadController(
                 working = hasActiveTasks(id),
                 foregroundWorking = foregroundTask(id) != null,
                 skydiveTurnId = skydiveTurn(id),
+                skydiveReply =
+                    deviceTasks
+                        ?.running
+                        ?.value
+                        ?.takeIf { task -> task.threadId == id }
+                        ?.progress
+                        ?.screenReply,
                 deviceTaskActive =
                     deviceTasks?.running?.value?.threadId == id,
                 deviceTaskProgress =

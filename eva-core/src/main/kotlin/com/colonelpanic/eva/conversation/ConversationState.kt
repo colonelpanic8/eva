@@ -24,6 +24,8 @@ data class ConversationState(
     val skydiveTurnId: String? = null,
     /** The shown thread's running device task phase or step note; cleared when the task ends. */
     val deviceTaskProgress: String? = null,
+    /** In memory only, while the shown thread owns the screen. */
+    val skydiveReply: String? = null,
     val isLoading: Boolean = true,
     val isSubmitting: Boolean = false,
     val errorMessage: String? = null,

@@ -7,6 +7,20 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.floatOrNull
 
+internal fun JsonObject.displayText(): String? =
+    listOf("text", "label", "title", "label_text").firstNotNullOfOrNull { key ->
+        str(key)?.takeIf { it.isNotBlank() }
+    }
+
+internal fun String?.isSkydiveDrawing() = this in DRAWINGS
+
+// computer.text is keyboard input. Only drawing namespaces may alias it to a label.
+private val DRAWINGS =
+    setOf("computer.ink", "computer.text1", "computer.label", "computer.annotations.clear", "annotations.clear") +
+        listOf("annotation", "annotations", "drawing").flatMap { prefix ->
+            listOf("text", "text1", "label", "ink", "clear").map { "$prefix.$it" }
+        }
+
 data class InkPoint(
     val x: Float,
     val y: Float,
@@ -24,7 +38,7 @@ sealed interface SkydiveInk {
     ) : SkydiveInk
 }
 
-/** Accepts every drawable shape the service has been seen or documented to send. Ink is harmless, so guess rather than refuse. */
+/** Decode marks in video coordinates, retaining relative positions until the next clear. */
 internal class SkydiveInkDecoder(
     private val display: SkydiveDisplay,
 ) {
@@ -38,18 +52,18 @@ internal class SkydiveInkDecoder(
     }
 
     fun decode(command: JsonObject): SkydiveInk.Mark {
-        val text = (command.str("text") ?: command.str("label"))?.takeIf { it.isNotBlank() }
-        val tool = command.str("tool")?.lowercase() ?: if (text == null) "pen" else "text1"
+        val text = command.displayText()
+        val type = command.str("type")?.substringAfterLast('.')
+        val tool = type?.takeIf { it in LABELS } ?: command.str("tool")?.lowercase() ?: if (text == null) "pen" else "text1"
         val label = if (tool in LABELS || (tool !in STROKES && text != null)) text ?: reject("a label without text") else null
-        val source =
-            command["points"] ?: command["at"] ?: command["origin"] ?: command["point"] ?: command["position"]
-                ?: command.takeIf { "x" in it && "y" in it } ?: reject("ink without points")
-        var previous = positions[tool] ?: last
         val decoded =
-            pairs(source).map { (x, y) ->
-                InkPoint(axis(x, previous?.x), axis(y, previous?.y)).also { previous = it }
+            try {
+                points(command, positions[tool] ?: last)
+            } catch (error: SkydiveRejected) {
+                // An answer is still useful if its anchor is missing or relative to a cleared mark.
+                if (label == null) throw error
+                listOf(InkPoint(display.width * 0.06f, display.height * 0.65f))
             }
-        if (decoded.isEmpty()) reject("ink without points")
         val limit = 2f * maxOf(display.width, display.height)
         val size =
             (command["size"] as? JsonPrimitive)?.floatOrNull?.takeIf { it.isFinite() && it > 0 }?.coerceAtMost(limit)
@@ -59,9 +73,25 @@ internal class SkydiveInkDecoder(
         return SkydiveInk.Mark(decoded, size, command.str("color") ?: "primary", label, erase = tool == "eraser")
     }
 
+    private fun points(
+        command: JsonObject,
+        start: InkPoint?,
+    ): List<InkPoint> {
+        val source =
+            command["points"] ?: command["at"] ?: command["origin"] ?: command["point"] ?: command["position"] ?: command["anchor"]
+                ?: command.takeIf { "x" in it && "y" in it } ?: reject("ink without points")
+        var previous = start
+        val decoded =
+            pairs(source).map { (x, y) ->
+                InkPoint(axis(x, previous?.x), axis(y, previous?.y)).also { previous = it }
+            }
+        if (decoded.isEmpty()) reject("ink without points")
+        return decoded
+    }
+
     /** A list of points, one point, or a flat run of numbers. */
     private fun pairs(source: JsonElement): List<Pair<JsonElement, JsonElement>> {
-        if (source is JsonArray && source.size >= 2 && source.size % 2 == 0 && source.all { it is JsonPrimitive && !it.isString }) {
+        if (source is JsonArray && source.size >= 2 && source.size % 2 == 0 && source.all { it is JsonPrimitive && ',' !in it.content }) {
             return source.chunked(2).map { it[0] to it[1] }
         }
         return (source as? JsonArray ?: listOf(source)).map(::pair)

@@ -28,8 +28,16 @@ class SkydiveSignaling(
     private val wording: Wording,
     private val effort: String,
     client: OkHttpClient = OkHttpClient(),
-    private val drawing: Boolean = false,
+    private val replies: Replies = Replies.NONE,
 ) : SkydiveSignaler {
+    enum class Replies(
+        val instruction: String,
+    ) {
+        NONE("skydive.live.silent"),
+        IN_EVA("skydive.live.replies"),
+        OVERLAY("skydive.live.ink"),
+    }
+
     private val http =
         client
             .newBuilder()
@@ -95,7 +103,7 @@ class SkydiveSignaling(
                     put("reasoning_effort", effort)
                     // Without it the model has no way to end a session the user asks it to end.
                     putJsonArray("command_extensions") { add(JsonPrimitive("hangup")) }
-                    if (drawing) {
+                    if (replies != Replies.NONE) {
                         putJsonObject("drawing") {
                             putJsonArray("supported") {
                                 add(JsonPrimitive("ink"))
@@ -115,7 +123,7 @@ class SkydiveSignaling(
                         .message("skydive.live")
                         .replace("{width}", display.width.toString())
                         .replace("{height}", display.height.toString()) +
-                        "\n" + wording.message(if (drawing) "skydive.live.ink" else "skydive.live.silent"),
+                        "\n" + wording.message(replies.instruction),
                 )
                 if (goal.isNotBlank()) {
                     putJsonArray("input") {

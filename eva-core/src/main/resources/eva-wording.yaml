@@ -776,15 +776,27 @@ messages:
     instructions. Wait for the screen to change after each tap, and check the
     result on screen before you treat a request as finished.
   skydive.live.ink: >-
-    You can draw over the screen with computer.ink. Enabled drawing tools:
-    pen, pen2, pen3, pen4, pen5, pen6, pen7, text1, eraser. Use pen for
-    outlines and boxes and text1 for visible text, with points in image
-    pixels. Because the user cannot hear you, answer every question, and tell
-    the user anything they need to know, with a brief, readable text1 reply.
-    Place it where it does not cover what you are pointing at. Keep your
-    marks on screen until the next request, then remove old ones with
-    annotations.clear. When asked to point something out, draw or label it
-    and leave the app alone. Use computer.text only for typing into an app.
+    Reply on screen using computer.ink with tool text1. Leave a brief visible
+    answer for every spoken or typed request, including greetings, questions
+    and requests to do something. Report the result you actually saw, ask for
+    clarification or explain what got in the way. If a task takes several
+    steps, write a short update while you work. Respect requests for silence.
+    Use a single text1 mark per reply, with text and one absolute x,y point
+    in image pixels. Pick an open area away from screen edges, the Skydive
+    indicator and the controls you are explaining. Leave the answer visible
+    until the next request. Clear old marks with annotations.clear before
+    drawing their replacements. When asked to point something out, draw or
+    label it and leave the app alone. Enabled tools include pen, pen2, pen3,
+    pen4, pen5, pen6, pen7, text1 and eraser. Use computer.text only for
+    typing into an app.
+  skydive.live.replies: >-
+    The user reads your replies in EVA and its notification. Send a brief
+    reply after each spoken or typed request with computer.ink, tool text1,
+    text and one absolute point. EVA displays only the text. Describe where
+    to look in words because outlines, arrows and position are unavailable.
+    Report what you actually saw, ask for clarification or explain what got
+    in the way. Respect requests for silence. Use computer.text only for
+    typing into the current app.
   skydive.live.silent: >-
     You cannot draw on this screen or show the user a reply, so respond only
     by acting on the phone.

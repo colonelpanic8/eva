@@ -7,6 +7,7 @@ import com.colonelpanic.eva.devicecontrol.TaskResult
 import com.colonelpanic.eva.devicecontrol.TaskStatus
 import com.colonelpanic.eva.devicecontrol.worker.ReportingTaskAgent
 import com.colonelpanic.eva.devicecontrol.worker.WorkerStep
+import com.colonelpanic.eva.diagnostics.EvaTrace
 import com.colonelpanic.eva.providers.openai.obj
 import com.colonelpanic.eva.providers.openai.str
 import kotlinx.coroutines.CancellationException
@@ -65,6 +66,11 @@ class SkydiveTaskAgent(
     private var sentRevision = 0L
     private var checking = false
     private var unsupported = 0
+    private var serviceLabels = 0
+    private var answers = 0
+    private var drawings = 0
+    private var skippedDrawings = 0
+    private var latestReply: String? = null
     private var startNanos = 0L
     private var lastInputNtpMillis = 0L
     private var lastVisibleSince: Long? = null
@@ -152,6 +158,14 @@ class SkydiveTaskAgent(
                 corrections.close()
                 withContext(NonCancellable) {
                     work.cancelAndJoin()
+                    EvaTrace.info(
+                        "skydive.session",
+                        "labels" to serviceLabels,
+                        "answers" to answers,
+                        "drawings" to drawings,
+                        "skippedDrawings" to skippedDrawings,
+                        "inputs" to effects,
+                    )
                     session.close()
                 }
             }
@@ -168,6 +182,10 @@ class SkydiveTaskAgent(
             "Skydive lost the result of a phone input. Check the screen before retrying.",
             steps.size,
         )
+    } else if (status == TaskStatus.COMPLETED && effects == 0 && answers == 0 && serviceLabels == 0 && drawings == 0) {
+        val detail =
+            session.streamProblem?.let { "$it." } ?: if (skippedDrawings > 0) "No drawings could be shown." else "No reply received."
+        TaskResult(taskId, revision, status, "$summary $detail", steps.size)
     } else {
         TaskResult(taskId, revision, status, summary, steps.size)
     }
@@ -197,7 +215,7 @@ class SkydiveTaskAgent(
     private fun progress(
         phase: TaskPhase,
         message: String,
-    ) = report(TaskProgress(taskId, revision, steps.size, phase, message))
+    ) = report(TaskProgress(taskId, revision, steps.size, phase, message, screenReply = latestReply))
 
     private fun send(
         type: String,
@@ -256,7 +274,11 @@ class SkydiveTaskAgent(
             }
 
             "computer.label.updated" -> {
-                spoken(event.str("title") ?: event.str("text") ?: event.str("label"))
+                val text = event.displayText() ?: event.obj("label")?.displayText()
+                if (text != null) serviceLabels++
+                if (session.overlayProblem == null) session.showLabel(text)
+                if (answers == 0 && text != null) latestReply = text
+                spoken(text)
             }
 
             "error" -> {
@@ -304,16 +326,21 @@ class SkydiveTaskAgent(
             val type = command.str("type").orEmpty()
             val needsFrame = type in POINTER_COMMANDS
             val ready = !needsFrame || (fresh && previousEffects == effects)
-            // A mark depends on no frame. It only needs the target app in front.
-            val current = if (type in DRAWING) visibleSince != null else ready && !stale
-            if (!broken && current && !checking && pending.isEmpty() && sentRevision == revision) {
+            // A refused gesture must not swallow the model's explanation in the same batch.
+            val drawing = type.isSkydiveDrawing()
+            val current =
+                if (drawing) {
+                    visibleSince != null || command.displayText() != null || session.overlayProblem == null
+                } else {
+                    !broken && ready && !stale
+                }
+            if (current && !checking && pending.isEmpty() && sentRevision == revision) {
                 try {
                     val action = commands.parse(command)
                     succeeded = true
                     when (action) {
                         is ScreenCommand.Draw -> {
-                            session.draw(action.ink)?.let { throw SkydiveRejected(it) }
-                            (action.ink as? SkydiveInk.Mark)?.label?.let(::spoken)
+                            deliver(action.ink)
                         }
 
                         is ScreenCommand.Input -> {
@@ -357,16 +384,21 @@ class SkydiveTaskAgent(
                     commands.discardDrag()
                     val kind = type.removePrefix("computer.").takeIf(CODE::matches) ?: "unrecognized"
                     val skipped = "Skipped $kind" + (error as? SkydiveRejected)?.let { ": ${it.reason}" }.orEmpty()
+                    if (drawing) {
+                        skippedDrawings++
+                        EvaTrace.info("skydive.draw_failed", "kind" to kind, "reason" to (error as? SkydiveRejected)?.reason)
+                    }
                     steps += WorkerStep(steps.size + 1, sentRevision, kind, "unsupported", StepTiming(), id, detail = skipped)
                     if (++unsupported >= UNSUPPORTED_LIMIT) {
                         terminal = failure("Skydive sent $UNSUPPORTED_LIMIT inputs in a row that this phone cannot perform.")
-                    } else {
+                    } else if (!drawing || command.displayText() == null) {
                         progress(TaskPhase.PROGRESS, "Skydive · $skipped")
                     }
                 }
                 if (succeeded) unsupported = 0
             } else {
                 commands.discardDrag()
+                if (drawing) skippedDrawings++
             }
             if (!succeeded) broken = true
             val receipt =
@@ -391,6 +423,24 @@ class SkydiveTaskAgent(
             }
         }
         return terminal
+    }
+
+    private suspend fun deliver(ink: SkydiveInk) {
+        val mark = ink as? SkydiveInk.Mark
+        mark?.label?.let {
+            answers++
+            latestReply = it
+            spoken(it)
+        }
+        if (mark != null) {
+            session.overlayProblem?.let {
+                // The in-app answer is complete even without an overlay. A stroke still needs one.
+                if (mark.label != null) return
+                throw SkydiveRejected(it)
+            }
+        }
+        session.draw(ink)?.let { throw SkydiveRejected(it) }
+        if (mark != null) drawings++
     }
 
     private suspend fun perform(
@@ -449,7 +499,6 @@ class SkydiveTaskAgent(
         const val UNSUPPORTED_LIMIT = 20
         const val SPOKEN_LIMIT = 160
         val POINTER_COMMANDS = setOf("computer.click", "computer.scroll", "computer.drag", "computer.release")
-        val DRAWING = setOf("computer.ink", "annotations.clear", "computer.annotations.clear")
         val CODE = Regex("[A-Za-z0-9_.:-]{1,64}")
     }
 }

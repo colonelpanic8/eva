@@ -1171,9 +1171,14 @@ requests can be spoken. The work service then holds the `microphone`
 foreground-service type, which Android requires for capture behind another
 app. If the mic is unavailable, a typed request uses clocked silence from a
 module that never opens Android recording. A voice-only start needs microphone
-access. The status line indicates when the session cannot listen. The audio source is fixed when a session connects. Skydive
-sends no audio back, so nothing is played: its replies are drawn on screen
-(see below). EVA mutes the track while it is open in front, because speech
+access. The audio source is fixed when a session connects. A microphone
+meter uses the amplitude of local PCM samples. WebRTC's outbound frame and
+packet counts and audio energy help distinguish an idle service from a stream
+that never started. Unknown counters stay unknown. A grace period and the
+local signal prevent an old report of silence from overriding fresh speech.
+These observations cannot establish that the service understood the request.
+Only counts and flags enter the trace. Skydive sends no audio back.
+EVA mutes the track while it is open in front, because speech
 there is dictation for EVA. No API-key fallback, paired host, voice session or
 second model is involved. The endpoint and account eligibility can change
 independently of EVA.
@@ -1209,9 +1214,9 @@ value moves down the page, so the finger swipes up.
 
 A command EVA cannot perform gets a failed result and the session continues, so
 Skydive can try another way. That covers unknown command types, modifier
-chords, unmapped keys and malformed gestures. The rest of that batch fails with
-it, because later commands assume the earlier ones ran. Typing after a refused
-tap would otherwise land in the wrong field. Each skipped command appears in
+chords, unmapped keys and malformed gestures. Later inputs in that batch
+fail with it, because typing after a refused tap could land in the wrong field.
+An explanation or drawing can still arrive in the same batch. Each unsupported command appears in
 the receipt with its reason, and twenty in a row end the session. Android input has no chords.
 While Skydive holds a modifier, EVA refuses typing, key presses and phone
 gestures instead of sending them as bare keys, and reports the held keys with
@@ -1219,22 +1224,25 @@ each result. A confirmation request ends the session, because EVA cannot
 relay the question yet. A session error or a close names the service's reason
 code. Free text from the service stays out of the receipt.
 
-On Android 8 and later, EVA advertises `ink` and `annotations.clear` when
-Android has granted it permission to display over other apps. Skydive has no
-voice, so `text1` labels are how it answers: without the overlay permission it
-can only act. Pen strokes, erasures, and labels use the same video coordinate
-space as the cursor. EVA draws them in a single translucent, non-touchable
-window over the screen. The underlying app still receives touches. The decoder
-accepts absolute and relative point coordinates, object and array anchors,
-and flat numeric pairs. It treats unrecognized tools as labels if they have
-text and as pen strokes otherwise. A mark
-that still cannot be drawn fails with a reason in the receipt, such as the
-missing overlay permission. Marks need no fresh frame, only the target app in
-front. Screen annotations move with neither controls nor app content, so tell
-Skydive to clear or redraw them after navigating. They disappear when EVA
-interrupts sharing or the session ends. The session's status line, shown in
-EVA and the notification, carries Skydive's latest label or reply. That text
-stays out of the action journal.
+EVA advertises `ink` and `annotations.clear` for live phone sessions. The
+service writes replies using `computer.ink` with `text1`. Keyboard input
+(`computer.text`) always goes through the phone input path. Without the
+overlay grant, EVA asks for text only, delivered in the running notification
+and the conversation. The full latest reply stays in memory while the session
+is active, including a reply that arrives just as the user returns to EVA.
+The action journal, diagnostics and conversation history omit the reply.
+
+On Android 8 and later with display-over-other-apps access, one translucent,
+non-touchable window holds strokes, native text views and a separate status
+indicator. The underlying app still receives touches. Pen strokes, erasures
+and anchors use video coordinates. The decoder accepts absolute and relative
+points, objects, arrays and flat numeric pairs. A text reply without a usable
+anchor gets a default position. Android wraps and places the text at the
+display's density and font scale, away from cutouts and system bars. A refused
+overlay still leaves the text in EVA. Service updates from
+`computer.label.updated` appear in the indicator. Clearing the marks leaves
+that indicator intact. Neither labels nor strokes track moving controls.
+Opening EVA or ending the session removes the window and all its marks.
 
 Typed messages use `input.text.append` on the same connection. EVA holds back
 input until the corresponding `input.accepted` arrives. The work notification
