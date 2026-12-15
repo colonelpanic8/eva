@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.MoreVert
@@ -346,6 +347,15 @@ internal fun ConversationScreen(
                     item(key = "skydive") {
                         SkydiveIntro(signedInToChatGpt, skydiveVoice, skydiveSignIn) { skydiveDraft = it }
                     }
+                } else if (state.skydiveTurnId != null && state.skydiveReply != null) {
+                    item(key = "skydive-reply") {
+                        Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.secondaryContainer) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("Skydive · Last reply", style = MaterialTheme.typography.labelMedium)
+                                SelectionContainer { Text(state.skydiveReply.orEmpty(), style = MaterialTheme.typography.bodyLarge) }
+                            }
+                        }
+                    }
                 } else if (state.entries.isEmpty() && !showSkydive) {
                     item(key = "empty") {
                         EmptyConversation(onSampleSelected = { draft = it }, enabled = !storageFailed)
@@ -410,7 +420,7 @@ private fun SkydiveComposer(
     }
     if (setup != null || (turn == null && !canDraw)) {
         TextButton(onClick = onOpenScreenControl, modifier = Modifier.padding(horizontal = 8.dp)) {
-            Text(setup ?: "Enable overlay to see replies")
+            Text(setup ?: "Show replies over other apps")
         }
     }
     if (turn == null && enabled && voice && draft.isBlank()) {

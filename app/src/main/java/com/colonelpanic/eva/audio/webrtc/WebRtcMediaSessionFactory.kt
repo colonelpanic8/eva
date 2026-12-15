@@ -1,6 +1,7 @@
 package com.colonelpanic.eva.audio.webrtc
 
 import android.content.Context
+import android.media.AudioFormat
 import android.media.AudioManager
 import com.colonelpanic.eva.audio.AndroidAudioRoute
 import com.colonelpanic.eva.audio.MicrophonePermission
@@ -67,6 +68,8 @@ class WebRtcMediaSessionFactory(
         }
     }
 
+    internal val screenLevel = MicrophoneLevel()
+
     /** Sends the microphone with the screen. Skydive returns no audio, so nothing is played. */
     internal val listeningScreenFactory: PeerConnectionFactory by lazy {
         initialized
@@ -74,8 +77,11 @@ class WebRtcMediaSessionFactory(
             JavaAudioDeviceModule
                 .builder(appContext)
                 .setInputSampleRate(48_000)
-                .apply { screenSpeech?.let(::setAudioBufferCallback) }
-                .setUseHardwareAcousticEchoCanceler(true)
+                .setAudioBufferCallback { buffer, format, channels, rate, bytes, timestamp ->
+                    val time = screenSpeech?.onBuffer(buffer, format, channels, rate, bytes, timestamp) ?: timestamp
+                    if (format == AudioFormat.ENCODING_PCM_16BIT) screenLevel.observePcm16(buffer, bytes)
+                    time
+                }.setUseHardwareAcousticEchoCanceler(true)
                 .setUseHardwareNoiseSuppressor(true)
                 .setAudioRecordErrorCallback(
                     object : JavaAudioDeviceModule.AudioRecordErrorCallback {
@@ -91,10 +97,11 @@ class WebRtcMediaSessionFactory(
                 ).setAudioRecordStateCallback(
                     object : JavaAudioDeviceModule.AudioRecordStateCallback {
                         override fun onWebRtcAudioRecordStart() {
+                            screenLevel.reset()
                             screenMicrophoneFailed = false
                         }
 
-                        override fun onWebRtcAudioRecordStop() = Unit
+                        override fun onWebRtcAudioRecordStop() = screenLevel.reset()
                     },
                 ).createAudioDeviceModule()
         microphone.setSpeakerMute(true)

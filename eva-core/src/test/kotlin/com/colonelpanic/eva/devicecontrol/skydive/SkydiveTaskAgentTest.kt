@@ -226,7 +226,7 @@ class SkydiveTaskAgentTest {
             peer.event("""{"type":"session.closed","reason":"idle_timeout"}""")
             val idle = agent.run("Test") {}
             assertEquals(TaskStatus.COMPLETED, idle.status)
-            assertEquals("Skydive closed the session (idle_timeout) after 0 phone inputs.", idle.summary)
+            assertEquals("Skydive closed the session (idle_timeout) after 0 phone inputs. No reply received.", idle.summary)
             val broken = Peer()
             broken.event("""{"type":"session.closed","reason":"server_error"}""")
             assertEquals(TaskStatus.FAILED, SkydiveTaskAgent(broken).run("Test") {}.status)
@@ -235,6 +235,16 @@ class SkydiveTaskAgentTest {
             val summary = SkydiveTaskAgent(hostile).run("Test") {}.summary
             assertTrue(summary.contains("(rate_limit_exceeded)"))
             assertFalse(summary.contains("ignore"))
+        }
+
+    @Test
+    fun `an empty session reports a media failure when known`() =
+        runTest {
+            peer.streamProblem = "No video sent"
+            peer.event("""{"type":"session.closed","reason":"idle_timeout"}""")
+            val result = agent.run("What does the screen say?") {}
+            assertTrue(result.summary.endsWith("No video sent."))
+            assertFalse("No reply received" in result.summary)
         }
 
     @Test
@@ -268,9 +278,69 @@ class SkydiveTaskAgentTest {
             val updates = mutableListOf<String>()
             val result = agent.run("Where are settings?") { updates += it.message.orEmpty() }
             assertEquals("Tap the gear icon", (peer.drawn.single() as SkydiveInk.Mark).label)
+            assertEquals(listOf("Looking for   the gear"), peer.labels)
             assertTrue(updates.containsAll(listOf("Skydive · Looking for the gear", "Skydive · Tap the gear icon")))
             assertFalse((agent.steps.toString() + result.summary).contains("gear"))
             assertEquals(listOf("succeeded", "succeeded", "succeeded"), peer.statuses())
+        }
+
+    @Test
+    fun `the service can update or remove a status independently of its drawings`() =
+        runTest {
+            peer.event("""{"type":"computer.label.updated","title":"Checking the screen"}""")
+            peer.event("""{"type":"annotations.clear"}""")
+            peer.event("""{"type":"computer.label.updated","label":{"text":"Blue"}}""")
+            peer.event("""{"type":"computer.label.updated","text":""}""")
+            peer.batch(done)
+            val result = agent.run("Which color?") {}
+            assertEquals(listOf("Checking the screen", "Blue", null), peer.labels)
+            assertEquals(listOf(SkydiveInk.Clear), peer.drawn)
+            assertTrue(peer.inputs.isEmpty())
+            assertFalse("Blue" in (agent.steps.toString() + result.summary))
+        }
+
+    @Test
+    fun `a refused input can still be explained on screen without re-enabling later input`() =
+        runTest {
+            peer.batch(
+                ready("bad", """"type":"computer.click","x":-10,"y":-10"""),
+                ready("reply", """"type":"computer.ink","tool":"text1","text":"Cannot find the button","points":[]"""),
+                ready("dependent", """"type":"computer.text","text":"do not type""""),
+            )
+            peer.batch(done)
+            val result = agent.run("Fill out form") {}
+            assertEquals(listOf("failed", "succeeded", "failed", "succeeded"), peer.statuses())
+            assertTrue(peer.inputs.isEmpty())
+            assertEquals("Cannot find the button", (peer.drawn.single() as SkydiveInk.Mark).label)
+            assertFalse("Cannot find" in agent.steps.toString() + result.summary)
+        }
+
+    @Test
+    fun `a reply in flight when the user returns to EVA remains readable without drawing or tapping`() =
+        runTest {
+            peer.visibleSinceMillis = null
+            peer.event("""{"type":"computer.label.updated","text":"Working"}""")
+            peer.batch(ready("answer", """"type":"computer.ink","text":"The number is 7""""), tap)
+            peer.event("""{"type":"session.closed","reason":"idle_timeout"}""")
+            val replies = mutableListOf<String>()
+            val result = agent.run("What number?") { it.screenReply?.let(replies::add) }
+            assertEquals("The number is 7", replies.last())
+            assertEquals(listOf("succeeded", "failed"), peer.statuses())
+            assertTrue(peer.inputs.isEmpty() && peer.drawn.isEmpty() && peer.labels.isEmpty())
+            assertFalse("number is 7" in agent.steps.toString() + result.summary)
+        }
+
+    @Test
+    fun `answers remain available if the Android overlay is refused`() =
+        runTest {
+            peer.drawProblem = "Android refused the drawing overlay"
+            peer.batch(ready("answer", """"type":"computer.ink","text":"The number is 7""""))
+            peer.batch(done)
+            val updates = mutableListOf<String>()
+            val result = agent.run("What number?") { updates += it.message.orEmpty() }
+            assertEquals("Skydive · The number is 7", updates.last())
+            assertEquals("Skipped ink: Android refused the drawing overlay", agent.steps.single().detail)
+            assertFalse("number is 7" in agent.steps.toString() + result.summary)
         }
 
     @Test
@@ -296,6 +366,7 @@ class SkydiveTaskAgentTest {
 
     private class Peer : SkydiveSession {
         override val backend = "fixture"
+        override var streamProblem: String? = null
         override var visibleSinceMillis: Long? = 0L
         override var frameAfterInput = true
         override val events = Channel<String>(Channel.UNLIMITED)
@@ -305,6 +376,11 @@ class SkydiveTaskAgentTest {
         var execute: suspend () -> Unit = {}
         var drawProblem: String? = null
         val drawn = mutableListOf<SkydiveInk>()
+        val labels = mutableListOf<String?>()
+
+        override suspend fun showLabel(text: String?) {
+            labels += text
+        }
 
         override suspend fun draw(ink: SkydiveInk) = drawProblem.also { if (it == null) drawn += ink }
 

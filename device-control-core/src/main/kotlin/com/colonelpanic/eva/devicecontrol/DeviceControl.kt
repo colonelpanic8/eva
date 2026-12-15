@@ -35,6 +35,8 @@ data class TaskProgress(
     val phase: TaskPhase,
     val message: String? = null,
     val timing: StepTiming = StepTiming(),
+    /** Last visible reply for the live session. Never part of a worker step or task receipt. */
+    val screenReply: String? = null,
 )
 
 enum class TaskPhase { OBSERVING, THINKING, ACTING, NEEDS_INPUT, PROGRESS }

@@ -22,7 +22,7 @@ class SkydiveSignalingTest {
     @Test
     fun `listening starts with no invented user message and allows visible answers`() {
         val access = SubscriptionAccess({ error("No network") }, "1.0.0")
-        val signaling = SkydiveSignaling(access, Wording.bundled, "low", drawing = true)
+        val signaling = SkydiveSignaling(access, Wording.bundled, "low", replies = SkydiveSignaling.Replies.OVERLAY)
         val session = signaling.payload("offer", "", SkydiveDisplay(640, 1152, 1080, 1920)).getValue("session").jsonObject
         assertFalse("input" in session)
         assertEquals(
@@ -34,6 +34,22 @@ class SkydiveSignalingTest {
                 .toString(),
         )
         assertTrue(session.str("context").orEmpty().contains("text1"))
+    }
+
+    @Test
+    fun `in-app answers can travel over ink without asking for a drawing on the phone`() {
+        val access = SubscriptionAccess({ error("No network") }, "1.0.0")
+        val signaling = SkydiveSignaling(access, Wording.bundled, "low", replies = SkydiveSignaling.Replies.IN_EVA)
+        val session = signaling.payload("offer", "", SkydiveDisplay(640, 1152, 1080, 1920)).getValue("session").jsonObject
+        assertTrue(
+            session
+                .obj("computer")
+                ?.obj("drawing")
+                ?.get("supported")
+                .toString()
+                .contains("\"ink\""),
+        )
+        assertTrue(session.str("context").orEmpty().contains(Wording.bundled.message("skydive.live.replies")))
     }
 
     @Test

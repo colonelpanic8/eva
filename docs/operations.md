@@ -529,7 +529,7 @@ For Shizuku, authorize EVA in the Shizuku manager. For Portal, configure its
 local token and accessibility service. Allow notifications for the background
 **End Skydive** button. Keep the phone unlocked. Bring the desired app to the
 front, switch to EVA, select Skydive and tap **Start listening**. EVA returns
-to the prior app. Wait for **Skydive is listening** and speak. You can also
+to the prior app. Wait for the listening indicator and speak. You can also
 start with a typed or dictated request.
 
 The session then stays open. Speak the next request or question, or return to
@@ -549,13 +549,21 @@ background microphone access, send a typed request to start without voice.
 If the setting is off, the button is hidden and typed requests use no live
 microphone. The notification indicates when Skydive cannot listen.
 
-Skydive answers by writing on the screen. To see its replies, open **Settings
-→ Screen control → Overlay permission** and allow EVA to display over other
-apps. Without that grant Skydive can act but cannot reply, and each refused
-drawing is listed in the receipt with that reason. Replies and outlines stay
-visible until the next request and clear when you return to EVA or the session
-ends. The notification shows the latest reply too. An app or Android can hide
-overlays on protected screens.
+For on-screen replies, open **Settings → Screen control → Overlay permission**
+and allow EVA to display over other apps. The **Skydive · Listening** indicator
+appears once the target screen is streaming. Its bars move with local microphone
+input. A dot means the microphone is off. If the indicator reports no microphone
+signal while you speak, check Android microphone access or try typing. The
+indicator can also report missing outgoing video or audio. These checks do
+not confirm that the service heard or understood a request.
+
+Skydive writes answers over the app. It can clear or replace them on the next
+request. Returning to EVA clears the overlay and shows **Skydive · Last reply**
+in the conversation. This also works without overlay permission and when
+Android or another app hides overlays. Tap the running notification to get
+there. The latest reply is selectable until the session ends. It is left out
+of saved history. When a session ends with no inputs, drawings or reply,
+the receipt says so and reports any known stream problem.
 
 Portal captures about 2.5 frames per second through its accessibility
 service. Shizuku captures about 10, so Skydive reacts faster with Shizuku
@@ -628,11 +636,23 @@ underlying button, and a typed message updates the label in the same session.
 counter shows, waits for the written reply, checks that the session is still
 open, then asks for a tap and the new value.
 
+To verify actual text rendering independently of the live service, wake and
+unlock a test device running API 30 or later. Grant overlay access to EVA
+Debug, then run the following check. It reads pixels only from a private
+virtual display owned by the test app. Check that instrumentation reports
+pixel counts, since the test skips if a prerequisite is missing.
+
+```sh
+adb -s "$EVA_SERIAL" shell am instrument -w \
+  -e class com.colonelpanic.eva.devicecontrol.skydive.SkydiveOverlayTest \
+  com.colonelpanic.eva.debug.test/androidx.test.runner.AndroidJUnitRunner
+```
+
 To verify two spoken turns, grant the microphone permission and reset the
 counter to zero. Supply two 48 kHz mono signed 16-bit little-endian PCM files
 on the emulator. In `/data/local/tmp/eva-tap.pcm` ask for one tap on Increment
 counter. In `/data/local/tmp/eva-ask.pcm` ask what number the counter now
-shows and request an on-screen answer. Run
+shows. Run
 `liveSpokenRequestAndFollowUpOnDedicatedEmulator` with both live test flags
 and `-e evaSpeechFixture true`. The test substitutes the audio at the WebRTC
 capture callback, sends no typed request, and checks for a single real tap and
@@ -642,7 +662,11 @@ and drawing. It does not measure a physical microphone.
 With the same fixture open, run `liveListeningFromComposerOnDedicatedEmulator`
 with both live flags and the subscription bridge. It starts from **Start
 listening**, waits for microphone status, ends the session from the notification
-and checks its receipt.
+and checks its receipt. Run `liveQuestionFromComposerOnDedicatedEmulator`
+with the fixture at zero, the same flags and the bridge. It verifies that
+the reply is in the notification, opens EVA from that notification, reads
+the reply in the conversation, ends the session and checks that the live
+reply disappears. Repeat with the overlay permission off.
 
 To verify the complete flow, open the Android Settings home screen on the
 disposable emulator with Dark theme off. Enable Portal and run
@@ -685,6 +709,15 @@ and stop around the session. In the separate two-request audio test the
 counter reached 1 in 1.75 s and the follow-up drew `1` in 1.88 s, each
 measured from the start of the corresponding synthetic utterance. The test
 ended the session after confirming it stayed connected.
+
+The overlay check on an unlocked Pixel 11 Pro Fold rendered two edge labels
+and a separate status on a private 2076 × 2152 display at 390 dpi. Clearing
+the labels left the status visible. On the API 36 emulator at that same
+geometry, a live session with injected speech tapped the counter in 2.12 s
+and answered “What number is the counter showing now?” in 1.74 s. The
+recording showed both the action confirmation and the follow-up reply.
+The composer question test passed with overlay access both allowed and
+denied. The hardware check did not stream the user's screen or microphone.
 
 ### Device-control parity
 

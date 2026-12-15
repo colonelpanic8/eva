@@ -559,7 +559,7 @@ class EvaApplication :
                 SubscriptionAccess(chatGpt, clientVersion.orEmpty()),
                 wording,
                 options.skydiveEffort,
-                drawing = skydiveInkAvailable(this),
+                replies = if (skydiveInkAvailable(this)) SkydiveSignaling.Replies.OVERLAY else SkydiveSignaling.Replies.IN_EVA,
             )
         return SkydiveTaskAgent(
             AndroidSkydiveSession(this, mediaFactory, signaling, routes, backgroundSince, ::skydiveMicrophoneProblem) {

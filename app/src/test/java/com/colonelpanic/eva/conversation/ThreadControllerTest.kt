@@ -228,15 +228,22 @@ class ThreadControllerTest {
             val input = schema(peer.sent.single())
             assertEquals("Use the timer", input.getValue("text").jsonPrimitive.content)
             peer.events.send("""{"type":"input.accepted","client_event_id":${input["event_id"]}}""")
+            val reply = "The timer is running. ".repeat(12)
+            peer.events.send(
+                """{"type":"computer.commands","updates":[{"op":"ready","command_id":"reply","command":{"type":"computer.ink","text":"$reply"}}]}""",
+            )
             peer.events.send(
                 """{"type":"computer.commands","updates":[{"op":"ready","command_id":"a","command":{"type":"computer.stop"}}]}""",
             )
             runCurrent()
             assertEquals(task.taskId, controller.state.value.skydiveTurnId)
+            assertEquals(reply, controller.state.value.skydiveReply)
             controller.stopTask(task.taskId)
             advanceUntilIdle()
             assertTrue(peer.closed)
             assertNull(controller.state.value.skydiveTurnId)
+            assertNull(controller.state.value.skydiveReply)
+            assertFalse(store.items(task.threadId, 20).toString().contains("The timer is running"))
             assertNull(coordinator.lease.owner)
             assertTrue(controller.taskSnapshots.value.isEmpty())
             assertEquals(TurnStatus.ANSWERED, store.turns(task.threadId).single().status)

@@ -31,8 +31,17 @@ interface SkydiveSession {
     /** Why the user cannot be heard, or null while the microphone is streaming. */
     val microphoneProblem: String? get() = "This session has no microphone."
 
+    /** A locally observed problem delivering the screen or microphone to the service. */
+    val streamProblem: String? get() = null
+
     /** Null pauses commands until the target app is visible and has supplied a frame. */
     val visibleSinceMillis: Long? get() = 0L
+
+    /** Text can still be delivered in EVA when the overlay is unavailable. */
+    val overlayProblem: String? get() = "EVA is open".takeIf { visibleSinceMillis == null }
+
+    /** Service labels are independent of positioned ink and never go in the journal. */
+    suspend fun showLabel(text: String?) {}
 
     /** A pointer action needs an image captured after the previous input was delivered. */
     val frameAfterInput: Boolean get() = true

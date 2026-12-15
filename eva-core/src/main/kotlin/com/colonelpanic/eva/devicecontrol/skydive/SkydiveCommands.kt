@@ -65,18 +65,13 @@ internal class SkydiveCommands(
 
     fun parse(command: JsonObject): ScreenCommand =
         with(command) {
-            if ("modifiers" in this) require((this["modifiers"] as? JsonArray)?.isEmpty() == true)
             val type = str("type")
+            if (type.isSkydiveDrawing()) {
+                return if (type?.endsWith(".clear") == true) clearInk() else ScreenCommand.Draw(ink.decode(this))
+            }
+            if ("modifiers" in this) require((this["modifiers"] as? JsonArray)?.isEmpty() == true)
             if (held.isNotEmpty() && type in CHORDED) throw SkydiveRejected("a modifier key is held")
             when (type) {
-                "computer.ink" -> {
-                    ScreenCommand.Draw(ink.decode(this))
-                }
-
-                "annotations.clear", "computer.annotations.clear" -> {
-                    clearInk()
-                }
-
                 "computer.move" -> {
                     require("x" in this || "y" in this)
                     cursor = point(this, cursor)

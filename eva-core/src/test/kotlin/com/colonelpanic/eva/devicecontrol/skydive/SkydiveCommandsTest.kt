@@ -125,6 +125,24 @@ class SkydiveCommandsTest {
     }
 
     @Test
+    fun `unplaced replies stay on screen and annotation text never becomes typing`() {
+        for (body in listOf(
+            """{"type":"computer.ink","tool":"text1","text":"Here","points":[]}""",
+            """{"type":"computer.ink","tool":"text1","text":"Here","points":["+30,+20"]}""",
+            """{"type":"computer.label","title":"Here"}""",
+            """{"type":"drawing.text","text":"Here","at":"invalid"}""",
+            """{"type":"annotations.text","label_text":"Here","anchor":["20","30"]}""",
+        )) {
+            val decoder = SkydiveCommands(SkydiveDisplay(640, 1152, 1080, 1920))
+            val reply = (decoder.parse(Json.parseToJsonElement(body).jsonObject) as ScreenCommand.Draw).ink as SkydiveInk.Mark
+            assertEquals("Here", reply.label)
+            val point = reply.points.single()
+            assertTrue(point.x in 0f..640f && point.y in 0f..1152f)
+        }
+        assertEquals(PrimitivePlanner.inputCommand("Here", false), input("""{"type":"computer.text","text":"Here"}"""))
+    }
+
+    @Test
     fun `only hangup ends the session and malformed or off screen input is refused`() {
         assertEquals(ScreenCommand.Finished, parse("""{"type":"computer.stop"}"""))
         assertEquals(ScreenCommand.Hangup, parse("""{"type":"computer.hangup"}"""))

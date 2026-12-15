@@ -16,12 +16,51 @@ import org.webrtc.MediaStream
 import org.webrtc.MediaStreamTrack.MediaType
 import org.webrtc.PeerConnection
 import org.webrtc.PeerConnectionFactory
+import org.webrtc.RTCStatsReport
 import org.webrtc.RtpTransceiver
 import org.webrtc.SessionDescription
 import org.webrtc.VideoFrame
 import java.io.Closeable
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
+
+/** Outbound counters only. Candidate addresses, audio samples and service messages stay out of logs. */
+internal data class SkydiveMediaStats(
+    val sentFrames: Long?,
+    val sentAudioPackets: Long?,
+    val hasAudioSignal: Boolean?,
+) {
+    fun problem(
+        listening: Boolean,
+        localSignal: Boolean,
+    ): String? =
+        when {
+            sentFrames == 0L -> "No video sent"
+            listening && sentAudioPackets == 0L -> "No audio sent"
+            listening && !localSignal && hasAudioSignal == false -> "No microphone signal"
+            else -> null
+        }
+
+    companion object {
+        fun from(report: RTCStatsReport): SkydiveMediaStats {
+            val items = report.statsMap.values
+
+            fun count(
+                kind: String,
+                key: String,
+            ) = items
+                .filter { it.type == "outbound-rtp" && it.members["kind"] == kind }
+                .mapNotNull { (it.members[key] as? Number)?.toLong() }
+                .takeIf { it.isNotEmpty() }
+                ?.sum()
+            val energy =
+                items.firstNotNullOfOrNull {
+                    if (it.type == "media-source" && it.members["kind"] == "audio") it.members["totalAudioEnergy"] as? Number else null
+                }
+            return SkydiveMediaStats(count("video", "framesSent"), count("audio", "packetsSent"), energy?.let { it.toDouble() > 0 })
+        }
+    }
+}
 
 internal class SkydivePeer(
     private val factory: PeerConnectionFactory,
@@ -34,6 +73,15 @@ internal class SkydivePeer(
 
     @Volatile var connected = false
         private set
+
+    @Volatile var mediaStats: SkydiveMediaStats? = null
+        private set
+
+    fun sampleMedia() {
+        if (connected && !closed.get()) {
+            connection.getStats { report -> mediaStats = SkydiveMediaStats.from(report) }
+        }
+    }
 
     private fun disconnected() {
         connected = false

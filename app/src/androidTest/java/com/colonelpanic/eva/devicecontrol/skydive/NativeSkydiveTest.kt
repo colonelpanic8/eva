@@ -1,5 +1,6 @@
 package com.colonelpanic.eva.devicecontrol.skydive
 
+import android.app.Notification
 import android.app.NotificationManager
 import android.app.UiAutomation
 import android.content.Context
@@ -277,7 +278,7 @@ class NativeSkydiveTest {
             object : PortalTransport by portal {
                 override suspend fun command(command: PortalCommand) = error("The annotation demo requests no phone inputs.")
             }
-        val signaling = SkydiveSignaling(subscriptionAccess(args, app), Wording.bundled, "low", drawing = true)
+        val signaling = SkydiveSignaling(subscriptionAccess(args, app), Wording.bundled, "low", replies = SkydiveSignaling.Replies.OVERLAY)
         val android = AndroidSkydiveSession(app, WebRtcMediaSessionFactory(app), signaling, listOf(ScreenRoute("portal", noInput))) { null }
         val screen =
             object : SkydiveSession by android {
@@ -313,7 +314,10 @@ class NativeSkydiveTest {
                     assertTrue(inspector.observe().elements.any { it.text == "Count: 0" })
                     val x = (button.left + button.right) / 2
                     val y = (button.top + button.bottom) / 2
-                    ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand("input tap $x $y")).use { it.readBytes() }
+                    ParcelFileDescriptor
+                        .AutoCloseInputStream(
+                            automation.executeShellCommand("input tap $x $y"),
+                        ).use { check(it.readBytes().isEmpty()) }
                     withTimeout(4_000) {
                         while (inspector.observe().elements.none { it.text == "Count: 1" }) delay(80)
                     }
@@ -353,7 +357,7 @@ class NativeSkydiveTest {
         val portal = PortalClient(token = { token })
         val inspector = PortalBackend(portal, backend = "portal")
         val replies = Channel<String>(Channel.UNLIMITED)
-        val signaling = SkydiveSignaling(subscriptionAccess(args, app), Wording.bundled, "low", drawing = true)
+        val signaling = SkydiveSignaling(subscriptionAccess(args, app), Wording.bundled, "low", replies = SkydiveSignaling.Replies.OVERLAY)
         val android = AndroidSkydiveSession(app, WebRtcMediaSessionFactory(app), signaling, listOf(ScreenRoute("portal", portal))) { null }
         val screen =
             object : SkydiveSession by android {
@@ -430,7 +434,7 @@ class NativeSkydiveTest {
         val token = portalToken()
         val portal = PortalClient(token = { token })
         val inspector = PortalBackend(portal, backend = "portal")
-        val signaling = SkydiveSignaling(subscriptionAccess(args, app), Wording.bundled, "low", drawing = true)
+        val signaling = SkydiveSignaling(subscriptionAccess(args, app), Wording.bundled, "low", replies = SkydiveSignaling.Replies.OVERLAY)
         val guarded =
             object : PortalTransport by portal {
                 override suspend fun command(command: PortalCommand) {
@@ -483,7 +487,9 @@ class NativeSkydiveTest {
                     val elapsed = SystemClock.elapsedRealtime() - start
                     delay(4_000)
                     assertTrue(result.isActive && !speech.get().hasRemaining())
-                    while (labels.tryReceive().isSuccess) Unit
+                    while (labels.tryReceive().isSuccess) {
+                        // The action confirmation precedes the answer to the follow-up.
+                    }
                     val second = SystemClock.elapsedRealtime()
                     instrumentation.sendStatus(0, Bundle().apply { putString("skydive", "Question audio at $second ms") })
                     speech.set(java.nio.ByteBuffer.wrap(ask))
@@ -517,6 +523,15 @@ class NativeSkydiveTest {
     }
 
     @Test
+    fun liveQuestionFromComposerOnDedicatedEmulator() =
+        liveComposer("What number is the counter showing?", "com.colonelpanic.eva.devicefixture", readReply = true) {
+            Regex("""\b(0|zero)\b""", RegexOption.IGNORE_CASE).containsMatchIn(
+                app.controller.state.value.skydiveReply
+                    .orEmpty(),
+            )
+        }
+
+    @Test
     fun liveListeningFromComposerOnDedicatedEmulator() =
         liveComposer(null, "com.colonelpanic.eva.devicefixture") {
             app.controller.taskSnapshots.value
@@ -527,6 +542,7 @@ class NativeSkydiveTest {
     private fun liveComposer(
         goal: String?,
         target: String,
+        readReply: Boolean = false,
         shown: (UiDevice) -> Boolean,
     ) {
         val args = InstrumentationRegistry.getArguments()
@@ -552,53 +568,76 @@ class NativeSkydiveTest {
                     controller.state.first { it.threadId != previous && it.entries.isEmpty() }
                 }
             }
-            ActivityScenario.launch(MainActivity::class.java).use {
-                runBlocking {
-                    withTimeout(100_000) {
-                        checkNotNull(device.wait(Until.findObject(By.text("Skydive")), 10_000)).click()
-                        val launch =
-                            if (goal == null) {
-                                checkNotNull(device.wait(Until.findObject(By.text("Start listening").enabled(true)), 8_000))
-                            } else {
-                                checkNotNull(device.wait(Until.findObject(By.clazz("android.widget.EditText").enabled(true)), 8_000)).text =
-                                    goal
-                                delay(1_400)
-                                checkNotNull(device.wait(Until.findObject(By.desc("Send").enabled(true)), 5_000))
-                            }
-                        val start = SystemClock.elapsedRealtime()
-                        launch.click()
-                        val task = controller.taskSnapshots.first { it.isNotEmpty() }.single()
-                        assertEquals(goal ?: "Start listening", task.request)
-                        app.backgroundSince.first { it != null }
-                        val said = mutableSetOf<String>()
-                        while (!shown(device)) {
-                            controller.taskSnapshots.value
-                                .singleOrNull()
-                                ?.progress
-                                ?.let(said::add)
-                            delay(100)
+            // The notification reopens the singleTask activity with a different intent.
+            device.executeShellCommand("am start -W -n ${app.packageName}/${MainActivity::class.java.name}")
+            runBlocking {
+                withTimeout(100_000) {
+                    checkNotNull(device.wait(Until.findObject(By.text("Skydive")), 10_000)).click()
+                    val launch =
+                        if (goal == null) {
+                            checkNotNull(device.wait(Until.findObject(By.text("Start listening").enabled(true)), 8_000))
+                        } else {
+                            checkNotNull(device.wait(Until.findObject(By.clazz("android.widget.EditText").enabled(true)), 8_000)).text =
+                                goal
+                            delay(1_400)
+                            checkNotNull(device.wait(Until.findObject(By.desc("Send").enabled(true)), 5_000))
                         }
-                        val elapsed = SystemClock.elapsedRealtime() - start
-                        delay(3_000)
-                        val live = controller.taskSnapshots.value.single { it.taskId == task.taskId }
-                        val notifications = app.getSystemService(NotificationManager::class.java)
-                        val stop =
-                            notifications.activeNotifications.firstNotNullOfOrNull { notification ->
-                                notification.notification.actions?.firstOrNull { it.title.toString() == "End Skydive" }
-                            }
-                        checkNotNull(stop) { "Missing End Skydive action" }.actionIntent.send()
-                        controller.taskSnapshots.first { tasks -> tasks.none { it.taskId == task.taskId } }
-                        val receipt = app.invocations.history().single { it.turnId == task.taskId }
-                        assertEquals(receipt.message, InvocationStatus.COMPLETED, receipt.status)
-                        assertEquals(target, device.currentPackageName)
-                        instrumentation.sendStatus(
-                            0,
-                            Bundle().apply {
-                                putString("skydive", "Shown in $elapsed ms. Progress: $said then ${live.progress}. ${receipt.message}")
-                            },
-                        )
-                        delay(2_000)
+                    val start = SystemClock.elapsedRealtime()
+                    launch.click()
+                    val task = controller.taskSnapshots.first { it.isNotEmpty() }.single()
+                    assertEquals(goal ?: "Start listening", task.request)
+                    app.backgroundSince.first { it != null }
+                    val said = mutableSetOf<String>()
+                    while (!shown(device)) {
+                        controller.taskSnapshots.value
+                            .singleOrNull()
+                            ?.progress
+                            ?.let(said::add)
+                        delay(100)
                     }
+                    val elapsed = SystemClock.elapsedRealtime() - start
+                    delay(3_000)
+                    val live = controller.taskSnapshots.value.single { it.taskId == task.taskId }
+                    val notifications = app.getSystemService(NotificationManager::class.java)
+                    val notification =
+                        notifications.activeNotifications.map { it.notification }.single {
+                            it.actions?.any { action -> action.title.toString() == "End Skydive" } == true
+                        }
+                    assertEquals(target, device.currentPackageName)
+                    if (readReply) {
+                        val reply = checkNotNull(controller.state.value.skydiveReply)
+                        assertTrue(
+                            notification.extras
+                                .getCharSequence(Notification.EXTRA_TEXT)
+                                .toString()
+                                .contains(reply),
+                        )
+                        check(device.openNotification())
+                        checkNotNull(device.wait(Until.findObject(By.text("Skydive · Live session")), 5_000)).click()
+                        app.backgroundSince.first { it == null }
+                        check(device.wait(Until.hasObject(By.text("Skydive · Last reply")), 8_000))
+                        check(device.wait(Until.hasObject(By.text(reply)), 5_000))
+                    }
+                    notification.actions
+                        .single { it.title.toString() == "End Skydive" }
+                        .actionIntent
+                        .send()
+                    controller.taskSnapshots.first { tasks -> tasks.none { it.taskId == task.taskId } }
+                    val receipt = app.invocations.history().single { it.turnId == task.taskId }
+                    assertEquals(receipt.message, InvocationStatus.COMPLETED, receipt.status)
+                    if (readReply) {
+                        check(device.wait(Until.gone(By.text("Skydive · Last reply")), 5_000))
+                        device.pressBack()
+                    } else {
+                        assertEquals(target, device.currentPackageName)
+                    }
+                    instrumentation.sendStatus(
+                        0,
+                        Bundle().apply {
+                            putString("skydive", "Shown in $elapsed ms. Progress: $said then ${live.progress}. ${receipt.message}")
+                        },
+                    )
+                    delay(2_000)
                 }
             }
         } finally {
