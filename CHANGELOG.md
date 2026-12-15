@@ -4,6 +4,8 @@ All notable changes to EVA will be documented here.
 
 ## [Unreleased]
 
+## [0.75.0] - 2026-12-14
+
 ### Added
 
 - Skydive streams the unlocked Android screen to an experimental ChatGPT

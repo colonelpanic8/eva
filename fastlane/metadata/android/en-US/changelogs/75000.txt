@@ -1,0 +1,3 @@
+* Added: Skydive streams the unlocked Android screen to an experimental ChatGPT subscription service. Ask it to navigate and operate the phone through Shizuku or Portal from the disconnected conversation screen. Return to EVA to pause or steer the task, or stop it from the notification.
+* Added: **Settings → Screen control → Skydive reasoning effort** chooses how long Skydive thinks before each input, from `none` to `high`.
+* ...see CHANGELOG.md for the rest.
