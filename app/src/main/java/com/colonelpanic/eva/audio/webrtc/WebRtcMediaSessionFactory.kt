@@ -13,7 +13,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import org.webrtc.PeerConnectionFactory
+import org.webrtc.ScreenEncoderFactory
 import org.webrtc.audio.JavaAudioDeviceModule
+import java.util.concurrent.locks.LockSupport
 
 /**
  * Creates native realtime media sessions. Hold one instance per process: WebRTC global
@@ -26,12 +28,45 @@ class WebRtcMediaSessionFactory(
     private val appContext = context.applicationContext
     private val cues = ToneVoiceCues()
 
-    private val peerConnectionFactory: PeerConnectionFactory by lazy {
+    private val initialized by lazy {
         PeerConnectionFactory.initialize(
             PeerConnectionFactory.InitializationOptions
                 .builder(appContext)
                 .createInitializationOptions(),
         )
+    }
+
+    internal val screenFactory: PeerConnectionFactory by lazy {
+        initialized
+        // Drive the Opus clock with zeroes. Disabling a track alone still opens Android's AudioRecord.
+        // Without the blocking AudioRecord.read, WebRTC needs a clock for its 10 ms buffers.
+        var nextBuffer = 0L
+        val silence =
+            JavaAudioDeviceModule
+                .builder(appContext)
+                .setSampleRate(48_000)
+                .setAudioBufferCallback { _, _, _, _, _, _ ->
+                    val now = System.nanoTime()
+                    nextBuffer = maxOf(now, nextBuffer + 10_000_000L)
+                    LockSupport.parkNanos(nextBuffer - now)
+                    nextBuffer
+                }.createAudioDeviceModule()
+        silence.setAudioRecordEnabled(false)
+        silence.setMicrophoneMute(true)
+        silence.setSpeakerMute(true)
+        try {
+            PeerConnectionFactory
+                .builder()
+                .setAudioDeviceModule(silence)
+                .setVideoEncoderFactory(ScreenEncoderFactory())
+                .createPeerConnectionFactory()
+        } finally {
+            silence.release()
+        }
+    }
+
+    private val peerConnectionFactory: PeerConnectionFactory by lazy {
+        initialized
         val audioDeviceModule =
             JavaAudioDeviceModule
                 .builder(appContext)

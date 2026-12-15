@@ -194,7 +194,17 @@ internal object PortalCommands {
     private const val FRAME_MILLIS = 16L
     private const val MAX_OUTPUT_CHARS = 4_000
     private val allowedGlobals = setOf(1, 2, 4, 8)
-    private val allowedKeys = setOf(KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_MOVE_END)
+    private val allowedKeys =
+        setOf(
+            KeyEvent.KEYCODE_ENTER,
+            KeyEvent.KEYCODE_MOVE_END,
+            KeyEvent.KEYCODE_DEL,
+            KeyEvent.KEYCODE_TAB,
+            KeyEvent.KEYCODE_DPAD_UP,
+            KeyEvent.KEYCODE_DPAD_DOWN,
+            KeyEvent.KEYCODE_DPAD_LEFT,
+            KeyEvent.KEYCODE_DPAD_RIGHT,
+        )
     private val packageRe = Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+")
     private val activityRe = Regex("[A-Za-z0-9_.$]{1,255}")
 

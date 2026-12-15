@@ -164,7 +164,13 @@ class MainActivity : ComponentActivity() {
     private fun dictate(target: DictationTarget) {
         dictationTarget = target
         try {
-            dictation.launch(if (target.questionId != null) "Answer EVA" else "What should EVA do?")
+            dictation.launch(
+                when {
+                    target.skydive -> "What should Skydive do on your phone?"
+                    target.questionId != null -> "Answer EVA"
+                    else -> "What should EVA do?"
+                },
+            )
         } catch (_: ActivityNotFoundException) {
             dictationTarget = null
             Toast
@@ -176,11 +182,24 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** Dictated work runs as a background text task, so it needs no live connection and survives leaving EVA. */
+    private fun submitSkydive(
+        text: String,
+        threadId: String?,
+        turnId: String?,
+    ) {
+        eva.controller.submitSkydive(text, threadId, turnId) {
+            if (!isDestroyed && !isFinishing) moveTaskToBack(true)
+        }
+    }
+
     private fun submitDictation(
         text: String,
         target: DictationTarget,
     ) {
+        if (target.skydive) {
+            submitSkydive(text, target.threadId, target.skydiveTurnId)
+            return
+        }
         val controller = eva.controller
         lifecycleScope.launch {
             try {
@@ -790,7 +809,14 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         savedInstanceState?.getBundle(STATE_DICTATION)?.let {
-            dictationTarget = DictationTarget(it.getString("threadId"), it.getString("questionId"), it.getBoolean("open"))
+            dictationTarget =
+                DictationTarget(
+                    it.getString("threadId"),
+                    it.getString("questionId"),
+                    it.getBoolean("open"),
+                    it.getBoolean("skydive"),
+                    it.getString("skydiveTurnId"),
+                )
         }
         publishShortcuts()
         requestedOrientation =
@@ -844,6 +870,7 @@ class MainActivity : ComponentActivity() {
                         onShowThread = controller::showThread,
                         onStopTask = controller::stopTask,
                         onSubmit = controller::submit,
+                        onSkydive = ::submitSkydive,
                         onAnswer = controller::submitAnswer,
                         onConnect = { controller.connect(eva.settings.hostLink()) },
                         onVoice = ::startVoice,
@@ -889,10 +916,22 @@ class MainActivity : ComponentActivity() {
                     putString("threadId", it.threadId)
                     putString("questionId", it.questionId)
                     putBoolean("open", it.openConversation)
+                    putBoolean("skydive", it.skydive)
+                    putString("skydiveTurnId", it.skydiveTurnId)
                 },
             )
         }
         super.onSaveInstanceState(outState)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        eva.backgroundSince.value = null
+    }
+
+    override fun onStop() {
+        if (dictationTarget?.skydive != true) eva.backgroundSince.value = System.currentTimeMillis()
+        super.onStop()
     }
 
     override fun onResume() {

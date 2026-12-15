@@ -1432,6 +1432,8 @@ data class DeviceTaskConfiguration(
     val credential: String = "device/portal",
     val model: String = "gpt-6-sol",
     val reasoningEffort: String = "low",
+    /** Skydive plans each input itself, so it has its own scale. Lower is faster. */
+    val skydiveEffort: String = "low",
     /** Read only: obsolete execution caps are discarded when configuration is decoded. */
     @SerialName("maxSteps") val legacyMaxSteps: Int? = null,
     @SerialName("maxMillis") val legacyMaxMillis: Long? = null,
@@ -1448,6 +1450,7 @@ data class DeviceTaskConfiguration(
         }
         require(portalPort in 1..65535 && credential == "device/portal")
         require(model.isNotBlank() && model.length <= 100 && reasoningEffort in setOf("low", "medium", "high"))
+        require(skydiveEffort in SKYDIVE_EFFORTS) { "Skydive effort must be one of ${SKYDIVE_EFFORTS.joinToString()}." }
         com.colonelpanic.eva.devicecontrol.worker.WorkerSettings(
             maxScreens,
             historyLines,
@@ -1466,5 +1469,6 @@ data class DeviceTaskConfiguration(
 
     companion object {
         val BACKENDS = listOf("portal", "shizuku")
+        val SKYDIVE_EFFORTS = listOf("none", "xlow", "low", "medium", "high")
     }
 }

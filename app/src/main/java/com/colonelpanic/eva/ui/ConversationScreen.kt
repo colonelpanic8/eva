@@ -1,5 +1,6 @@
 package com.colonelpanic.eva.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
@@ -37,6 +38,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -80,6 +82,10 @@ internal fun ConversationScreen(
     hasCredential: Boolean,
     hasVoiceCredential: Boolean = hasCredential,
     onSubmit: (String) -> Unit,
+    onSkydive: (String, String?, String?) -> Unit = { _, _, _ -> },
+    signedInToChatGpt: Boolean = false,
+    screenControlEnabled: Boolean = true,
+    skydiveSignIn: @Composable () -> Unit = {},
     onAnswer: (String, String) -> Unit = { _, answer -> onSubmit(answer) },
     onStopTask: () -> Unit = {},
     onConnect: () -> Unit,
@@ -107,6 +113,8 @@ internal fun ConversationScreen(
     onDraftRequestTaken: () -> Unit = {},
 ) {
     var draft by rememberSaveable { mutableStateOf("") }
+    var skydiveSelected by rememberSaveable(state.threadId) { mutableStateOf(false) }
+    var skydiveDraft by rememberSaveable(state.threadId, state.skydiveTurnId) { mutableStateOf("") }
     var draftQuestionId by rememberSaveable { mutableStateOf<String?>(null) }
     var draftQuestionText by rememberSaveable { mutableStateOf<String?>(null) }
     var whisperTaskId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -143,6 +151,11 @@ internal fun ConversationScreen(
     val listState = rememberLazyListState()
     val groups = remember(state.entries) { groups(state.entries) }
     val inSession = state.voiceMode && state.providerStatus != ProviderStatus.DISCONNECTED
+    val canSelectSkydive =
+        state.providerStatus == ProviderStatus.DISCONNECTED && !state.working &&
+            !state.isLoading && !storageFailed && !routesToCall && draftQuestionId == null && state.currentQuestion == null
+    val showSkydive = state.skydiveTurnId != null || (skydiveSelected && canSelectSkydive)
+    BackHandler(enabled = showSkydive && state.skydiveTurnId == null) { skydiveSelected = false }
 
     val callControls =
         CallCardControls(
@@ -159,8 +172,8 @@ internal fun ConversationScreen(
             },
         )
 
-    LaunchedEffect(state.entries.lastOrNull()?.id) {
-        if (state.entries.isNotEmpty()) listState.scrollToItem(0)
+    LaunchedEffect(state.entries.lastOrNull()?.id, showSkydive) {
+        if (state.entries.isNotEmpty() || showSkydive) listState.scrollToItem(0)
     }
 
     fun send() {
@@ -183,7 +196,7 @@ internal fun ConversationScreen(
                 title = {
                     Column {
                         Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleLarge)
-                        Text(text = state.providerLabel, style = MaterialTheme.typography.labelMedium)
+                        Text(text = if (showSkydive) "Skydive" else state.providerLabel, style = MaterialTheme.typography.labelMedium)
                     }
                 },
                 navigationIcon = { MenuButton(onOpenDrawer) },
@@ -220,9 +233,38 @@ internal fun ConversationScreen(
                     )
                 }
                 state.providerMessage?.let { ProviderMessage(it) }
-                if (state.working) WorkingRow(onStop = onStopTask, progress = state.deviceTaskProgress)
+                if (state.working) {
+                    WorkingRow(
+                        onStop = onStopTask,
+                        progress =
+                            when {
+                                state.skydiveTurnId == null -> state.deviceTaskProgress
+                                state.deviceTaskActive -> "Skydive paused while EVA is open"
+                                else -> "Skydive · Waiting for screen control"
+                            },
+                    )
+                }
                 if (state.waitingInputs.isNotEmpty()) WaitingInputs(state.waitingInputs)
                 if (routesToCall) WhisperTarget()
+                if (showSkydive) {
+                    SkydiveComposer(
+                        state,
+                        signedInToChatGpt,
+                        screenControlEnabled,
+                        screenControl,
+                        onOpenScreenControl,
+                        draft = skydiveDraft,
+                        onDraftChange = { skydiveDraft = it },
+                        onCancel = { skydiveSelected = false },
+                        onSubmit = { text ->
+                            skydiveSelected = false
+                            skydiveDraft = ""
+                            onSkydive(text, state.threadId, state.skydiveTurnId)
+                        },
+                        onDictate = onDictate,
+                    )
+                    return@Column
+                }
                 if (!inSession) {
                     ConnectBar(
                         state = state,
@@ -236,6 +278,7 @@ internal fun ConversationScreen(
                         denial = denial,
                         onRetryMicrophone = onRetryMicrophone,
                         onDismissDenial = onDismissDenial,
+                        onSkydive = if (canSelectSkydive) ({ skydiveSelected = true }) else null,
                     )
                 }
                 Composer(
@@ -294,7 +337,11 @@ internal fun ConversationScreen(
                 state.errorMessage?.let { message ->
                     item(key = "storage-error") { StorageErrorBanner(message) }
                 }
-                if (state.entries.isEmpty()) {
+                if (showSkydive && state.skydiveTurnId == null) {
+                    item(key = "skydive") {
+                        SkydiveIntro(signedInToChatGpt, skydiveSignIn) { skydiveDraft = it }
+                    }
+                } else if (state.entries.isEmpty() && !showSkydive) {
                     item(key = "empty") {
                         EmptyConversation(onSampleSelected = { draft = it }, enabled = !storageFailed)
                     }
@@ -310,6 +357,70 @@ internal fun ConversationScreen(
 }
 
 @Composable
+private fun SkydiveComposer(
+    state: ConversationState,
+    signedIn: Boolean,
+    screenControlEnabled: Boolean,
+    screenControl: ScreenControlStatus,
+    onOpenScreenControl: () -> Unit,
+    draft: String,
+    onDraftChange: (String) -> Unit,
+    onCancel: () -> Unit,
+    onSubmit: (String) -> Unit,
+    onDictate: (DictationTarget) -> Unit,
+) {
+    val turn = state.skydiveTurnId
+    val focus = remember { FocusRequester() }
+    val setup =
+        when {
+            !screenControlEnabled -> {
+                "Turn on screen control"
+            }
+
+            screenControl.routes.isNotEmpty() && screenControl.routes.all { it.health == ScreenControlStatus.Health.SETUP_NEEDED } -> {
+                "Set up Shizuku or Portal"
+            }
+
+            else -> {
+                null
+            }
+        }
+    val enabled = signedIn && setup == null && (turn == null || state.deviceTaskActive)
+    if (turn == null) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Screen sharing · Experimental", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+            TextButton(onClick = onCancel) { Text("Cancel") }
+        }
+        Text(
+            "Sending a task shares your screen with OpenAI and lets Skydive control this phone. Stop from EVA or its notification.",
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+        )
+    }
+    if (setup != null) {
+        TextButton(onClick = onOpenScreenControl, modifier = Modifier.padding(horizontal = 8.dp)) {
+            Text(setup)
+        }
+    }
+    Composer(
+        draft,
+        onDraftChange,
+        enabled,
+        enabled && draft.isNotBlank(),
+        supportingText = if (turn == null) "No voice session or EVA tools" else "Send to steer or leave EVA to resume",
+        placeholder = if (turn == null) "Describe a phone task…" else "Steer Skydive…",
+        focusRequester = focus,
+        onSend = { if (enabled && draft.isNotBlank()) onSubmit(draft.trim()) },
+        onDictate = { onDictate(DictationTarget(state.threadId, skydive = true, skydiveTurnId = turn)) },
+        dictateEnabled = enabled,
+        recipient = "Skydive",
+    )
+}
+
+@Composable
 private fun Composer(
     draft: String,
     onDraftChange: (String) -> Unit,
@@ -321,6 +432,7 @@ private fun Composer(
     onSend: () -> Unit,
     onDictate: (() -> Unit)?,
     dictateEnabled: Boolean,
+    recipient: String = "EVA",
 ) {
     Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 2.dp) {
         Row(
@@ -371,11 +483,11 @@ private fun Composer(
                                     false
                                 }
                             }
-                        }.semantics { contentDescription = "Request to EVA" },
+                        }.semantics { contentDescription = "Request to $recipient" },
             )
             if (onDictate != null) {
                 IconButton(onClick = onDictate, enabled = dictateEnabled, modifier = Modifier.padding(bottom = 20.dp)) {
-                    Icon(DictateIcon, contentDescription = "Dictate to EVA")
+                    Icon(DictateIcon, contentDescription = "Dictate to $recipient")
                 }
             }
             FilledIconButton(

@@ -111,6 +111,8 @@ Typed input takes the same path when no text or voice session is attached: Send
 starts a background task on the shown conversation (or steers its running one), so
 typing never requires **Connect for text** first. Send is disabled only when no text
 credential is configured, and the connect area says where to add one.
+The separate [Skydive composer](#skydive-phone-control) accepts a single screen
+task with ChatGPT subscription access, independently of the chosen text and voice providers.
 
 Typed input while the shown thread's foreground request runs steers that request
 (`ConversationSession.steer`). The Responses session adds it as user input to the
@@ -1130,6 +1132,89 @@ the shipped baseline as fallback. Ordinary requests retain direct tool calling;
 the task capability explicitly requests the worker subsystem. See
 [device-control acceptance](operations.md#device-control-parity) for device results
 and remaining verification limits.
+
+### Skydive phone control
+
+**Skydive** appears on the disconnected conversation screen when the thread has
+no active work. It accepts typed text or the result of Android dictation.
+`ThreadController.submitSkydive` opens a durable turn and sends one host-authored
+`eva.device.task` proposal through the normal dispatcher, journal and device
+lease. The direct request has a Skydive initiator and a turn-bound call ID.
+There is no model-selectable engine parameter. Ordinary device tasks still use
+the text worker. Skydive receives the goal, its screen instructions, subsequent
+corrections and live pixels. It receives no conversation history, accessibility
+tree, skill list or general-purpose EVA tools.
+
+The transport follows the unofficial SkydiveEvents/1 protocol observed in
+Freefall (formerly skydive-linux). A ChatGPT subscription authorizes one
+`POST https://chatgpt.com/realtime/sd` offer. The observed wire dialect identifies
+the client as macOS. The session context describes Android and its coordinate
+system. A dedicated native WebRTC peer sends H.264 video and exchanges ordered
+events on negotiated data channel 0. The required Opus track carries clocked
+silence. Its audio module disables Android recording and playout. No API-key
+fallback, paired host, voice session or second model is involved. The endpoint
+and account eligibility can change independently of EVA.
+
+The session uses the configured `capabilities.deviceTask` backend order and
+its own `skydiveEffort` (`none`, `xlow`, `low`, `medium` or `high`; `low` by
+default). Lower settings choose each input sooner. The text worker's
+`reasoningEffort` is a separate scale. The session can fall back during
+initial capture, then pins the route and display geometry. The Shizuku helper returns a scaled bitmap with its
+original dimensions in one Binder call. Portal uses its screenshot endpoint.
+Target capture periods are 100 ms and 400 ms respectively. Capture and
+encoding run independently of command delivery. Frames stay in memory.
+Opening EVA pauses screen sharing and input until a new frame from the target
+app is available. A locked or sleeping display, a detected size change or
+rejected capture ends the task. Protected surfaces may appear blank.
+
+The cursor uses transmitted pixels. Only the phone region maps to taps,
+long presses, swipes, typing and supported Android keys. A separate strip in
+the outgoing video lets Skydive report **Task done** or **Blocked** without
+touching the phone. The former records the model's completion report. EVA does
+not independently verify arbitrary app state. A bare stop or a disconnect
+after an input leaves the result unconfirmed. An uncertain input is never
+retried. Command IDs deduplicate deliveries, and nonzero capture timestamps
+from before the preceding batch's last input or a resume are rejected. The
+service sometimes sends zero timestamps, especially at startup. A screenshot
+that spans an input can still show the old state even when its WebRTC timestamp
+is newer. EVA drops such frames and requires a newly captured frame before
+another pointer gesture or a completion report. A single explicit multi-click
+gesture and a sequence of keystrokes can still run at input speed.
+A drag received as a press, cursor moves and a release runs as one swipe on
+release. Changing the goal or pausing screen sharing discards an unfinished drag.
+A wheel delta follows the desktop convention the service sends: a negative
+value moves down the page, so the finger swipes up.
+
+A command EVA cannot perform gets a failed result and the task continues, so
+Skydive can try another way. That covers unknown command types, modifier
+chords, unmapped keys and malformed gestures. The rest of that batch fails with
+it, because later commands assume the earlier ones ran. Typing after a refused
+tap would otherwise land in the wrong field. Each skipped command appears in
+the receipt, and twenty in a row end the task. Android input has no chords.
+While Skydive holds a modifier, EVA refuses typing, key presses and phone
+gestures instead of sending them as bare keys, and reports the held keys with
+each result. The report buttons stay reachable. A confirmation request ends
+the task, because EVA cannot relay the question yet. A session error or a
+close names the service's reason code. Free text from the service stays out
+of the receipt.
+
+On Android 8 and later, EVA advertises `ink` and `annotations.clear` when
+Android has granted it permission to display over other apps. Pen strokes,
+erasures, and labels use the same video coordinate space as the cursor. EVA
+draws them in a single translucent, non-touchable window clipped to the phone
+portion of the frame. The underlying app still receives touches. Screen
+annotations move with neither controls nor app content, so tell Skydive to
+clear or redraw them after navigating. They disappear when EVA interrupts
+sharing or the task ends. The drawing text stays out of the action journal.
+
+Corrections use `input.text.append` on the same connection. EVA holds back
+input until the corresponding `input.accepted` arrives. The work notification
+requests immediate display and provides a task-specific stop. Stop cancels
+capture, waits for an in-flight input exchange to settle and releases the
+device lease. The receipt records the engine, action kinds, positions and
+outcomes without copying transmitted frames or typed characters from commands.
+The user's goal and corrections remain part of the conversation history.
+See [device verification](operations.md#skydive-phone-control).
 
 ### Background execution and locked devices
 

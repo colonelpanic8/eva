@@ -1,4 +1,5 @@
 package com.colonelpanic.eva.adapters.android;
+import android.graphics.Bitmap;
 
 /**
  * Screen state and fixed input primitives, executed by a Shizuku user service running as shell.
@@ -16,4 +17,6 @@ interface IDeviceControl {
     ParcelFileDescriptor state(long timeoutMillis) = 6;
     /** Turns one accessibility service on, or off and on again when [restart] and it is already on. */
     void enableAccessibilityService(String component, boolean restart) = 7;
+    /** Scaled screen pixels plus the unscaled dimensions of that same capture. */
+    Bitmap videoFrame(out int[] screenSize, long timeoutMillis) = 8;
 }

@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -49,9 +50,11 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import com.colonelpanic.eva.adapters.android.DeviceControlHost
 import com.colonelpanic.eva.conversation.prompt.VoiceCallMode
 import com.colonelpanic.eva.data.configuration.ConfigurationStatus
+import com.colonelpanic.eva.data.configuration.DeviceTaskConfiguration
 import com.colonelpanic.eva.data.configuration.EvaConfigurationCodec
 import com.colonelpanic.eva.data.configuration.SshRemote
 import com.colonelpanic.eva.providers.openai.OpenAiModels
@@ -587,6 +590,7 @@ private fun ScreenControlSection(
     state: SettingsUiState,
     actions: SettingsActions,
 ) {
+    val context = LocalContext.current
     SettingsSection("Screen control") {
         SettingsSwitchRow(
             title = "Let EVA read and tap the screen",
@@ -594,6 +598,21 @@ private fun ScreenControlSection(
             checked = state.screenControlEnabled,
             onCheckedChange = actions.onScreenControlChange,
         )
+        ReasoningEffortPicker(
+            "Skydive reasoning effort",
+            state.deviceTask.skydiveEffort,
+            DeviceTaskConfiguration.SKYDIVE_EFFORTS,
+        ) { actions.onDeviceTaskChange(state.deviceTask.copy(skydiveEffort = it)) }
+        if (Build.VERSION.SDK_INT >= 26) {
+            SettingsRow(
+                title = "Skydive annotations",
+                supporting = "Allow EVA to draw outlines and labels over the app you share.",
+            ) {
+                TextButton(onClick = {
+                    context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, "package:${context.packageName}".toUri()))
+                }) { Text("Overlay permission") }
+            }
+        }
         if (state.canControlScreen && state.shizukuAccess != null && state.shizukuAccess != DeviceControlHost.ALLOWED) {
             SettingsRow(title = "Shizuku", supporting = state.shizukuAccess) {
                 TextButton(onClick = actions.onAllowShizuku) { Text("Allow") }
@@ -790,10 +809,11 @@ private fun SecretField(
  * what lets a subscription sign-in work here at all.
  */
 @Composable
-private fun ChatGptSignIn(
+internal fun ChatGptSignIn(
     signIn: SignInState,
     onSignIn: () -> Unit,
     onCancel: () -> Unit,
+    explanation: String = "Typed chat is then covered by your ChatGPT subscription.",
 ) {
     val uriHandler = LocalUriHandler.current
     when (signIn) {
@@ -828,7 +848,7 @@ private fun ChatGptSignIn(
 
         is SignInState.Idle -> {
             Text(
-                text = "Typed chat is then covered by your ChatGPT subscription.",
+                text = explanation,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

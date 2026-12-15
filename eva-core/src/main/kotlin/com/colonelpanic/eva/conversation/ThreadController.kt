@@ -267,6 +267,7 @@ class ThreadController(
             tasks.values.map { task ->
                 val record = progress.getOrPut(task.turnId) { TaskProgressRecord(now) }
                 val ownsDevice = device?.turnId == task.turnId
+                val devicePhase = if (ownsDevice) device.progress?.phase else null
                 val phoneCall =
                     callTasks
                         ?.tasks
@@ -291,6 +292,7 @@ class ThreadController(
                     task.request,
                     when {
                         phoneCall != null -> TaskKind.PHONE_CALL
+                        task.skydive -> TaskKind.SKYDIVE
                         ownsDevice -> TaskKind.DEVICE_TASK
                         task.delegated -> TaskKind.DELEGATED_TEXT_AGENT
                         task.originLeg == null -> TaskKind.BACKGROUND_TEXT_AGENT
@@ -298,12 +300,11 @@ class ThreadController(
                         connectionTools[task.originLeg]?.voice == true -> TaskKind.VOICE_TURN
                         else -> TaskKind.TYPED_TURN
                     },
-                    if (phoneCall?.phase == com.colonelpanic.eva.call.CallPhase.HOLD &&
-                        baseState == TaskState.WORKING
-                    ) {
-                        TaskState.ON_HOLD
-                    } else {
-                        baseState
+                    when {
+                        baseState != TaskState.WORKING -> baseState
+                        phoneCall?.phase == com.colonelpanic.eva.call.CallPhase.HOLD -> TaskState.ON_HOLD
+                        task.skydive && (devicePhase == null || devicePhase == TaskPhase.OBSERVING) -> TaskState.CONNECTING
+                        else -> baseState
                     },
                     record.startedAt,
                     record.lastProgressAt,
@@ -808,7 +809,14 @@ class ThreadController(
                 .toSet()
         if (id == null) {
             mutableState.update {
-                it.copy(threadId = null, entries = emptyList(), working = false, foregroundWorking = false, deviceTaskActive = false)
+                it.copy(
+                    threadId = null,
+                    entries = emptyList(),
+                    working = false,
+                    foregroundWorking = false,
+                    deviceTaskActive = false,
+                    skydiveTurnId = null,
+                )
             }
             return
         }
@@ -821,8 +829,13 @@ class ThreadController(
                 entries = entries,
                 working = hasActiveTasks(id),
                 foregroundWorking = foregroundTask(id) != null,
+                skydiveTurnId = skydiveTurn(id),
                 deviceTaskActive =
                     deviceTasks?.running?.value?.threadId == id,
+                deviceTaskProgress =
+                    deviceTasks?.running?.value?.takeIf { task -> task.threadId == id }?.progress?.let { p ->
+                        p.message ?: progressLabel(p.phase)
+                    },
             )
         }
     }
@@ -2249,8 +2262,11 @@ class ThreadController(
             stopDeviceTask()
             return true
         }
-        if (!deviceTasks.revise(thread, text)) return false
-        scope.launch { store.append(ThreadItem.UserMessage(UUID.randomUUID().toString(), thread, owner.turnId, nowMillis(), text, false)) }
+        if (!deviceTasks.revise(thread, text, owner.turnId)) return false
+        scope.launch {
+            store.append(ThreadItem.UserMessage(UUID.randomUUID().toString(), thread, owner.turnId, nowMillis(), text, false))
+            requestRefresh()
+        }
         return true
     }
 
@@ -2499,6 +2515,55 @@ class ThreadController(
 
     private val backgroundSubmissionLock = Mutex()
 
+    private fun skydiveTurn(threadId: String?) = tasks.values.firstOrNull { it.skydive && it.threadId == threadId && it.active }?.turnId
+
+    /** A one-shot phone task. No conversation provider, tool catalog or history goes to Skydive. */
+    fun submitSkydive(
+        text: String,
+        threadId: String?,
+        turnId: String? = null,
+        onAccepted: () -> Unit = {},
+    ) {
+        if (text.isBlank()) return
+        scope.launch {
+            try {
+                backgroundSubmissionLock.withLock {
+                    val current = state.value
+                    check(!current.isLoading && current.errorMessage == null && shownThreadId == threadId) {
+                        "The conversation changed. Open it and send the Skydive request again."
+                    }
+                    if (turnId != null) {
+                        check(skydiveTurn(threadId) == turnId && deviceTasks?.owns(turnId) == true && reviseDeviceTask(text)) {
+                            "That Skydive task is no longer taking corrections. Nothing was sent."
+                        }
+                        if (tasks[turnId]?.active == true) onAccepted()
+                        return@withLock
+                    }
+                    check(
+                        session == null && !current.voiceMode && current.providerStatus == ProviderStatus.DISCONNECTED &&
+                            (threadId == null || !hasActiveTasks(threadId)) && currentQuestion(threadId) == null &&
+                            liveCall(threadId) == null,
+                    ) { "Finish the current request or disconnect before starting Skydive." }
+                    check(deviceTasks != null && CapabilityRegistry.DEVICE_TASK !in hiddenCapabilities()) {
+                        "Turn on screen control in Settings to use Skydive."
+                    }
+                    mutableState.update { it.copy(providerMessage = null) }
+                    val id = shownOrNewThread()
+                    val task = startTask(id, UUID.randomUUID().toString(), text, null, spoken = false, skydive = true)
+                    if (task.active) {
+                        task.startSkydive()
+                        onAccepted()
+                    }
+                    refresh()
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                mutableState.update { it.copy(providerMessage = error.message ?: "Could not start Skydive.") }
+            }
+        }
+    }
+
     /** Accepts work without changing the shown conversation or the current attachment. */
     suspend fun submitBackground(
         text: String,
@@ -2629,6 +2694,7 @@ class ThreadController(
         journalRequest: Boolean = true,
         tools: ConnectionTools? = null,
         turnId: String = UUID.randomUUID().toString(),
+        skydive: Boolean = false,
     ): TurnTask {
         store.openTurn(threadId, request, turnId)
         if (request.isNotBlank()) {
@@ -2637,7 +2703,7 @@ class ThreadController(
             }
             titleFrom(threadId, request)
         }
-        val task = TurnTask(threadId, turnId, inputId, request, leg, announceOnly, tools)
+        val task = TurnTask(threadId, turnId, inputId, request, leg, announceOnly, tools, skydive)
         tasks[turnId] = task
         progress[turnId] = TaskProgressRecord(nowMillis())
         if (spoken) voiceTurns[checkNotNull(leg) to inputId] = VoiceTurn(turnId, announceOnly)
@@ -2646,6 +2712,7 @@ class ThreadController(
             it.copy(
                 working = shownThreadId?.let(::hasActiveTasks) == true,
                 foregroundWorking = shownThreadId?.let(::foregroundTask) != null,
+                skydiveTurnId = skydiveTurn(shownThreadId),
             )
         }
         mutableWorking.update { it + threadId }
@@ -2691,6 +2758,7 @@ class ThreadController(
         leg: ConversationSession?,
         val announceOnly: Boolean,
         initialTools: ConnectionTools? = null,
+        val skydive: Boolean = false,
     ) {
         val taskScope =
             CoroutineScope(scope.coroutineContext + SupervisorJob()).also { taskScope ->
@@ -2755,6 +2823,71 @@ class ThreadController(
             private set
 
         fun questionFailed() = fail(wording().message(Wording.BACKGROUND_ANSWER_FAILED))
+
+        fun startSkydive() {
+            val action = ActionRef("skydive:$turnId", CapabilityRegistry.DEVICE_TASK, "Skydive phone control")
+            val proposal =
+                ToolProposal(
+                    action.callId,
+                    action.capabilityId,
+                    mapOf("goal" to request),
+                    request,
+                    registry.snapshot.revision,
+                    threadId,
+                    turnId,
+                    initiator = ActionInitiator(InitiatorKind.SKYDIVE, inputId),
+                )
+            actionCallIds += action.callId
+            progress[turnId]?.apply {
+                lastActionCallId = action.callId
+                lastActionTitle = action.title
+                lastActionStatus = "DISPATCHING"
+            }
+            refreshTaskSnapshots()
+            val job =
+                taskScope.launch(start = CoroutineStart.LAZY) {
+                    try {
+                        store.append(
+                            ThreadItem.ActionCall(
+                                UUID.randomUUID().toString(),
+                                threadId,
+                                turnId,
+                                nowMillis(),
+                                action.callId,
+                                action.capabilityId,
+                                action.title,
+                                proposal.arguments,
+                                initiator = proposal.initiator,
+                            ),
+                        )
+                        requestRefresh()
+                        val rejection = uncertainAction(threadId, action.capabilityId)?.let(::uncertainRefusal)
+                        val record = dispatcher.execute(proposal, rejection)
+                        progress[turnId]?.lastActionStatus = record.status.name
+                        if (active) {
+                            if (record.status == InvocationStatus.FAILED || record.status == InvocationStatus.NOT_EXECUTED) {
+                                fail(record.message)
+                            } else {
+                                backgroundAnswers += record.message
+                                complete()
+                            }
+                        }
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (_: InvocationPersistenceException) {
+                        mutableState.update { it.copy(errorMessage = SessionController.STORAGE_ERROR) }
+                        interrupt("Skydive action history could not be saved.")
+                    } catch (_: Exception) {
+                        fail("EVA could not record the Skydive task. Check the phone before retrying.")
+                    } finally {
+                        releaseAbandoned(threadId, currentCoroutineContext().job)
+                    }
+                }
+            dispatches += job
+            deviceDispatches += job
+            mutationDispatches[job] = action
+            job.start()
+        }
 
         private suspend fun askUser(
             event: ProviderEvent.ToolCallReady,

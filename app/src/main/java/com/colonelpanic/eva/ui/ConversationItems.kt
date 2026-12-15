@@ -43,6 +43,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+import com.colonelpanic.eva.capability.InitiatorKind
 import com.colonelpanic.eva.conversation.ConversationEntry
 import com.colonelpanic.eva.conversation.DeviceStep
 import com.colonelpanic.eva.conversation.EntryGroup
@@ -101,6 +102,39 @@ internal fun EmptyConversation(
                     modifier = Modifier.semantics { contentDescription = "Fill in example: $sample" },
                 )
             }
+        }
+    }
+}
+
+@Composable
+internal fun SkydiveIntro(
+    signedIn: Boolean,
+    signIn: @Composable () -> Unit,
+    onSampleSelected: (String) -> Unit,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text("Control your phone", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+        Text(
+            "Describe what you want done. EVA moves to the background so Skydive can see and use the app underneath.",
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            "Keep your phone unlocked. Return to EVA to pause and give a correction.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (signedIn) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("Open the Clock app", "Show the battery usage screen").forEach { sample ->
+                    SuggestionChip(onClick = { onSampleSelected(sample) }, label = { Text(sample) })
+                }
+            }
+        } else {
+            signIn()
         }
     }
 }
@@ -392,6 +426,8 @@ private fun ActionRow(action: ConversationEntry) {
                 action.arguments.forEach { (name, value) -> DetailText("$name: $value") }
                 if (action.arguments.isNotEmpty()) HorizontalDivider()
                 Text(text = action.response, style = MaterialTheme.typography.bodyMedium)
+            } else if (action.initiator?.kind == InitiatorKind.SKYDIVE) {
+                DetailText(action.result ?: action.response)
             } else {
                 (action.result ?: action.response).lineSequence().firstOrNull { it.isNotBlank() }?.let { DetailText(it, maxLines = 1) }
             }
