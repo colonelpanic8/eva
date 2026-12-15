@@ -4,6 +4,20 @@ All notable changes to EVA will be documented here.
 
 ## [Unreleased]
 
+## [0.76.2] - 2026-12-15
+
+### Changed
+
+- Choose the live microphone and set up on-screen replies directly in
+  Skydive. Return to EVA to copy the latest reply, review phone actions,
+  resume the same session or end it.
+
+### Fixed
+
+- Skydive looks for space near each label so replies are less likely to
+  cover numbers, buttons and other text in the app.
+- If OpenAI blocks an action, EVA briefly shows why Skydive stopped.
+
 ## [0.76.1] - 2026-12-15
 
 ### Fixed
