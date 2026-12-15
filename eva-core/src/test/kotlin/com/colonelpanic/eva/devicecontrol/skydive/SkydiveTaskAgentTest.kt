@@ -177,9 +177,13 @@ class SkydiveTaskAgentTest {
         runTest {
             peer.event("""{"type":"computer.safety.started"}""")
             peer.batch(tap)
-            peer.event("""{"type":"computer.safety.finished","outcome":"blocked"}""")
+            peer.event("""{"type":"computer.safety.finished","outcome":"blocked","explanation":"private details"}""")
             peer.batch(done)
-            assertEquals(TaskStatus.FAILED, agent.run("Tap") {}.status)
+            val result = agent.run("Tap") {}
+            assertEquals(TaskStatus.FAILED, result.status)
+            assertTrue(peer.closed)
+            assertEquals(listOf("Skydive stopped. OpenAI blocked an action."), peer.stopReasons)
+            assertEquals(peer.stopReasons.single(), result.summary)
             assertEquals(emptyList<PortalCommand>(), peer.inputs)
             assertEquals(listOf("failed"), peer.statuses())
         }
@@ -377,6 +381,11 @@ class SkydiveTaskAgentTest {
         var drawProblem: String? = null
         val drawn = mutableListOf<SkydiveInk>()
         val labels = mutableListOf<String?>()
+        val stopReasons = mutableListOf<String>()
+
+        override suspend fun showStopReason(reason: String) {
+            stopReasons += reason
+        }
 
         override suspend fun showLabel(text: String?) {
             labels += text

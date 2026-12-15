@@ -60,6 +60,8 @@ internal class AndroidSkydiveSession(
     private val power = checkNotNull(context.getSystemService(PowerManager::class.java))
     private val app = context.applicationContext
     private var overlay: SkydiveInkOverlay? = null
+
+    @Volatile private var detail: ScreenDetail? = null
     private lateinit var route: ScreenRoute
     private lateinit var display: SkydiveDisplay
     private lateinit var peer: SkydivePeer
@@ -98,6 +100,7 @@ internal class AndroidSkydiveSession(
     private fun hideOverlay() {
         if (Build.VERSION.SDK_INT >= 26) overlay?.close()
         overlay = null
+        detail = null
         serviceLabel = null
     }
 
@@ -151,7 +154,7 @@ internal class AndroidSkydiveSession(
 
     override suspend fun stream(): Unit =
         withContext(Dispatchers.Default) {
-            val video = ScreenVideo(display)
+            val video = ScreenVideo(display, skydiveInkAvailable(app))
             // Mute immediately when EVA opens, even if a capture is still waiting on Portal.
             val pauses =
                 launch(Dispatchers.Main.immediate) {
@@ -194,7 +197,7 @@ internal class AndroidSkydiveSession(
                         if (it.display != display) throw SkydiveFailure("The display size changed. Start a new Skydive task.")
                         // WebRTC timestamps the submitted frame. A slow capture spanning a tap can still show the old screen.
                         if (backgroundSince.value == background && inputGeneration == generation) {
-                            video.send(it.bitmap, cursor, peer)
+                            detail = video.send(it.bitmap, cursor, peer)
                             submittedFrames++
                             sentGeneration = generation
                             updateStream(background, started)
@@ -250,7 +253,7 @@ internal class AndroidSkydiveSession(
 
     private fun updateIndicator(listening: Boolean = microphoneProblem == null): Boolean {
         if (Build.VERSION.SDK_INT < 26 || overlayProblem != null) return false
-        val layer = overlay ?: SkydiveInkOverlay(app, display).also { overlay = it }
+        val layer = overlay ?: SkydiveInkOverlay(app, display) { detail }.also { overlay = it }
         return layer.status(serviceLabel ?: streamProblem, level.takeIf { listening })
     }
 
@@ -263,6 +266,12 @@ internal class AndroidSkydiveSession(
         }
     }
 
+    override suspend fun showStopReason(reason: String) {
+        withContext(Dispatchers.Main.immediate) {
+            if (backgroundSince.value != null) Toast.makeText(app, reason, Toast.LENGTH_LONG).show()
+        }
+    }
+
     override suspend fun draw(ink: SkydiveInk): String? =
         withContext(Dispatchers.Main.immediate) {
             if (ink == SkydiveInk.Clear) {
@@ -272,7 +281,7 @@ internal class AndroidSkydiveSession(
             overlayProblem?.let { return@withContext it }
             if (Build.VERSION.SDK_INT < 26) return@withContext "Skydive drawings require Android 8 or later"
             checkScreen()
-            val layer = overlay ?: SkydiveInkOverlay(app, display).also { overlay = it }
+            val layer = overlay ?: SkydiveInkOverlay(app, display) { detail }.also { overlay = it }
             if (layer.apply(ink)) null else "Android refused the drawing overlay"
         }
 
@@ -311,7 +320,8 @@ internal class AndroidSkydiveSession(
 
 /** Native libyuv converts RGBA directly from the reusable canvas. No frame is saved to disk. */
 private class ScreenVideo(
-    display: SkydiveDisplay,
+    private val display: SkydiveDisplay,
+    private val placeText: Boolean,
 ) {
     private val image = createBitmap(display.width, display.height)
     private val canvas = Canvas(image)
@@ -322,7 +332,7 @@ private class ScreenVideo(
         bitmap: Bitmap,
         pointer: Point?,
         peer: SkydivePeer,
-    ) {
+    ): ScreenDetail? {
         canvas.drawBitmap(bitmap, null, android.graphics.Rect(0, 0, image.width, image.height), null)
         pointer?.let {
             paint.color = Color.BLACK
@@ -351,6 +361,7 @@ private class ScreenVideo(
                 image.height,
             )
             peer.frame(frame)
+            return if (placeText) ScreenDetail(display, buffer.dataY, buffer.strideY) else null
         } finally {
             frame.release()
         }

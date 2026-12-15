@@ -43,6 +43,7 @@ internal class SkydiveInkOverlay(
     context: Context,
     private val display: SkydiveDisplay,
     displayId: Int = Display.DEFAULT_DISPLAY,
+    private val detail: () -> ScreenDetail? = { null },
 ) {
     private val windowType = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
     private val windowContext =
@@ -142,6 +143,7 @@ internal class SkydiveInkOverlay(
         private val position = IntArray(2)
         private val labels = mutableListOf<Label>()
         private val badge = Rect()
+        private val room = Rect()
         private val indicator = SkydiveIndicator(context)
         private var safe = Insets.NONE
         private val margin = dp(8)
@@ -179,12 +181,12 @@ internal class SkydiveInkOverlay(
             widthMeasureSpec: Int,
             heightMeasureSpec: Int,
         ) {
-            val room = (MeasureSpec.getSize(widthMeasureSpec) - safe.left - safe.right - 2 * margin).coerceAtLeast(1)
-            val textWidth = minOf(dp(480), room)
+            val available = (MeasureSpec.getSize(widthMeasureSpec) - safe.left - safe.right - 2 * margin).coerceAtLeast(1)
+            val textWidth = minOf(dp(480), available, maxOf(dp(280), available * 3 / 4))
             for (label in labels) if (label.view.maxWidth != textWidth) label.view.maxWidth = textWidth
             super.onMeasure(widthMeasureSpec, heightMeasureSpec)
             indicator.measure(
-                MeasureSpec.makeMeasureSpec(room, MeasureSpec.AT_MOST),
+                MeasureSpec.makeMeasureSpec(available, MeasureSpec.AT_MOST),
                 MeasureSpec.makeMeasureSpec(measuredHeight, MeasureSpec.AT_MOST),
             )
         }
@@ -201,21 +203,80 @@ internal class SkydiveInkOverlay(
             val rightEdge = width - safe.right - margin
             val topEdge = safe.top + margin
             val bottomEdge = height - safe.bottom - margin
-            val badgeX = (leftEdge + rightEdge - indicator.measuredWidth) / 2
+            room.set(leftEdge, topEdge, rightEdge, bottomEdge)
             for (i in labels.indices) {
                 val label = labels[i]
                 val w = label.view.measuredWidth
                 val h = label.view.measuredHeight
-                val x = ((label.anchor.x * scaleXpx).roundToInt() - position[0]).coerceIn(leftEdge, maxOf(leftEdge, rightEdge - w))
-                val y = ((label.anchor.y * scaleYpx).roundToInt() - position[1]).coerceIn(topEdge, maxOf(topEdge, bottomEdge - h))
                 val box = label.box
-                box.set(x, y, x + w, y + h)
+                // Later frames can contain the overlay itself. Keep a placed label still.
+                if (changed || box.width() != w || box.height() != h || !room.contains(box)) {
+                    val x = ((label.anchor.x * scaleXpx).roundToInt() - position[0]).coerceIn(leftEdge, maxOf(leftEdge, rightEdge - w))
+                    val y = ((label.anchor.y * scaleYpx).roundToInt() - position[1]).coerceIn(topEdge, maxOf(topEdge, bottomEdge - h))
+                    box.set(x, y, x + w, y + h)
+                    findClearSpace(box)
+                }
                 avoidOverlap(box, i, topEdge, bottomEdge)
                 label.view.layout(box.left, box.top, box.right, box.bottom)
             }
-            badge.set(badgeX, topEdge, badgeX + indicator.measuredWidth, topEdge + indicator.measuredHeight)
+            if (changed || badge.width() != indicator.measuredWidth || badge.height() != indicator.measuredHeight ||
+                !room.contains(badge)
+            ) {
+                val x = room.centerX() - indicator.measuredWidth / 2
+                badge.set(x, topEdge, x + indicator.measuredWidth, topEdge + indicator.measuredHeight)
+                findClearSpace(badge)
+            } else {
+                badge.offsetTo(badge.left, topEdge)
+            }
             avoidOverlap(badge, labels.size, topEdge, bottomEdge)
             indicator.layout(badge.left, badge.top, badge.right, badge.bottom)
+        }
+
+        private fun findClearSpace(box: Rect) {
+            val frame = detail() ?: return
+            val w = box.width()
+            val h = box.height()
+            val x = box.left
+            val y = box.top
+
+            fun edges(
+                left: Int,
+                top: Int,
+            ): Int {
+                val screenX = left + position[0]
+                val screenY = top + position[1]
+                return frame.count(screenX, screenY, screenX + w, screenY + h)
+            }
+            val initial = edges(x, y)
+            if (initial == 0) return
+            // Keep annotations near their anchor and the listening indicator along the top.
+            val distance = if (box === badge) room.width() / 2 else dp(80)
+            val step = dp(4).coerceAtLeast(1)
+            var best = initial.toFloat()
+
+            fun consider(
+                left: Int,
+                top: Int,
+                penalty: Float,
+            ) {
+                if (!room.contains(left, top, left + w, top + h)) return
+                val score = edges(left, top) + penalty
+                if (score < best) {
+                    best = score
+                    box.offsetTo(left, top)
+                }
+            }
+            for (d in step..distance step step) {
+                // At maximum displacement the overlap must drop by at least half.
+                val penalty = initial * 0.5f * d / distance
+                if (best <= penalty) break
+                consider(maxOf(room.left, x - d), y, penalty)
+                consider(minOf(room.right - w, x + d), y, penalty)
+                if (box !== badge) {
+                    consider(x, y - d, penalty)
+                    consider(x, y + d, penalty)
+                }
+            }
         }
 
         private fun avoidOverlap(

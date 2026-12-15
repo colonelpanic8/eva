@@ -260,7 +260,9 @@ class SkydiveTaskAgent(
 
             "computer.safety.finished" -> {
                 if (event.str("outcome") == "blocked") {
-                    return failure("OpenAI's safety check blocked a Skydive action, so the task stopped.")
+                    val reason = "Skydive stopped. OpenAI blocked an action."
+                    session.showStopReason(reason)
+                    return failure(reason)
                 }
                 checking = false
             }

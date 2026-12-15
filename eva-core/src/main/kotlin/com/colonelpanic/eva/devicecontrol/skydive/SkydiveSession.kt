@@ -43,6 +43,9 @@ interface SkydiveSession {
     /** Service labels are independent of positioned ink and never go in the journal. */
     suspend fun showLabel(text: String?) {}
 
+    /** A local stop notice must outlive the drawing window. */
+    suspend fun showStopReason(reason: String) {}
+
     /** A pointer action needs an image captured after the previous input was delivered. */
     val frameAfterInput: Boolean get() = true
 

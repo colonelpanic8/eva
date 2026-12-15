@@ -1222,7 +1222,9 @@ While Skydive holds a modifier, EVA refuses typing, key presses and phone
 gestures instead of sending them as bare keys, and reports the held keys with
 each result. A confirmation request ends the session, because EVA cannot
 relay the question yet. A session error or a close names the service's reason
-code. Free text from the service stays out of the receipt.
+code. A blocked action ends the session. EVA shows a brief local notice over
+the shared app and records the reason in the receipt. Free text from the
+service stays out of the receipt.
 
 EVA advertises `ink` and `annotations.clear` for live phone sessions. The
 service writes replies using `computer.ink` with `text1`. Keyboard input
@@ -1238,11 +1240,19 @@ indicator. The underlying app still receives touches. Pen strokes, erasures
 and anchors use video coordinates. The decoder accepts absolute and relative
 points, objects, arrays and flat numeric pairs. A text reply without a usable
 anchor gets a default position. Android wraps and places the text at the
-display's density and font scale, away from cutouts and system bars. A refused
+display's density and font scale, away from cutouts and system bars. To
+avoid covering text and controls, EVA samples contrast from the outgoing
+video's luma plane and looks for a clearer position within 80 dp of the
+anchor. The top indicator can move horizontally. A placed label stays put
+when the next frame contains the overlay itself. This is a heuristic, so
+content can still be obscured on busy screens. A refused
 overlay still leaves the text in EVA. Service updates from
 `computer.label.updated` appear in the indicator. Clearing the marks leaves
 that indicator intact. Neither labels nor strokes track moving controls.
 Opening EVA or ending the session removes the window and all its marks.
+The paused view shows the latest reply and expandable phone actions.
+**Resume** backgrounds EVA without starting a new turn or resending a
+request. The next fresh frame allows phone input again.
 
 Typed messages use `input.text.append` on the same connection. EVA holds back
 input until the corresponding `input.accepted` arrives. The work notification

@@ -107,44 +107,6 @@ internal fun EmptyConversation(
 }
 
 @Composable
-internal fun SkydiveIntro(
-    signedIn: Boolean,
-    voice: Boolean,
-    signIn: @Composable () -> Unit,
-    onSampleSelected: (String) -> Unit,
-) {
-    Column(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text("Control your phone", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-        Text(
-            if (voice) {
-                "Start listening to return to your last app. When Skydive is ready, ask a question or tell it what to do. You can keep talking."
-            } else {
-                "Send a request to return to your last app. Live microphone access is off in Screen control."
-            },
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Text(
-            "Keep your phone unlocked. Return to EVA to pause, read the latest reply or type a follow-up.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        if (signedIn) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("Explain this screen", "Open the Clock app").forEach { sample ->
-                    SuggestionChip(onClick = { onSampleSelected(sample) }, label = { Text(sample) })
-                }
-            }
-        } else {
-            signIn()
-        }
-    }
-}
-
-@Composable
 internal fun StorageErrorBanner(message: String) {
     Surface(
         color = MaterialTheme.colorScheme.errorContainer,
@@ -443,7 +405,7 @@ private fun ActionRow(action: ConversationEntry) {
 
 /** Every screen read and input a device task made, with the backend that served it; tap the row for the worker's reasons. */
 @Composable
-private fun DeviceSteps(
+internal fun DeviceSteps(
     steps: List<DeviceStep>,
     running: Boolean,
     expanded: Boolean,
