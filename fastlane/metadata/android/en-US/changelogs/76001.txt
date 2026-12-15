@@ -1,0 +1,3 @@
+* Fixed: Skydive wraps replies at a readable size and keeps labels inside the screen. Missing coordinates and a refused tap no longer hide an answer.
+* Fixed: Return to EVA during a live session to read or copy the latest reply, even without overlay permission. Replies disappear when the session ends.
+* Fixed: The listening indicator shows microphone activity and stays visible when Skydive clears its drawings. Empty sessions report missing replies or known stream problems.

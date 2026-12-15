@@ -4,6 +4,18 @@ All notable changes to EVA will be documented here.
 
 ## [Unreleased]
 
+## [0.76.1] - 2026-12-15
+
+### Fixed
+
+- Skydive wraps replies at a readable size and keeps labels inside the
+  screen. Missing coordinates and a refused tap no longer hide an answer.
+- Return to EVA during a live session to read or copy the latest reply,
+  even without overlay permission. Replies disappear when the session ends.
+- The listening indicator shows microphone activity and stays visible
+  when Skydive clears its drawings. Empty sessions report missing replies
+  or known stream problems.
+
 ## [0.76.0] - 2026-12-14
 
 ### Added
