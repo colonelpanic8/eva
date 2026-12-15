@@ -13,13 +13,6 @@ data class SkydiveDisplay(
     init {
         require(width > 0 && height > 0 && screenWidth > 0 && screenHeight > 0)
     }
-
-    val videoHeight get() = height + BAR_HEIGHT
-
-    companion object {
-        const val BAR_HEIGHT = 96
-        const val BUTTON_INSET = 12
-    }
 }
 
 fun interface SkydiveSignaler {
@@ -30,10 +23,13 @@ fun interface SkydiveSignaler {
     ): String
 }
 
-/** No microphone, assistant conversation, or access to EVA's other capabilities. */
+/** A live screen session. No assistant conversation or access to EVA's other capabilities. */
 interface SkydiveSession {
     val backend: String
     val events: ReceiveChannel<String>
+
+    /** Why the user cannot be heard, or null while the microphone is streaming. */
+    val microphoneProblem: String? get() = "This session has no microphone."
 
     /** Null pauses commands until the target app is visible and has supplied a frame. */
     val visibleSinceMillis: Long? get() = 0L
@@ -41,7 +37,8 @@ interface SkydiveSession {
     /** A pointer action needs an image captured after the previous input was delivered. */
     val frameAfterInput: Boolean get() = true
 
-    suspend fun draw(ink: SkydiveInk): Boolean = false
+    /** Returns why nothing was drawn, or null once the mark is on screen. */
+    suspend fun draw(ink: SkydiveInk): String? = "Drawing is unavailable."
 
     suspend fun connect(goal: String): SkydiveDisplay
 
@@ -63,5 +60,10 @@ interface SkydiveSession {
 open class SkydiveFailure(
     message: String,
 ) : Exception(message)
+
+/** Refuses one command. The locally authored [reason] is shown in the receipt. */
+class SkydiveRejected(
+    val reason: String,
+) : IllegalArgumentException(reason)
 
 class SkydiveDisconnected : SkydiveFailure("Skydive disconnected before reporting a result.")

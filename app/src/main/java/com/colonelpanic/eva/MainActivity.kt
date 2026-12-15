@@ -46,6 +46,7 @@ import com.colonelpanic.eva.conversation.prompt.PromptYaml
 import com.colonelpanic.eva.conversation.prompt.VoiceCallMode
 import com.colonelpanic.eva.data.PromptState
 import com.colonelpanic.eva.devicecontrol.RepairOutcome
+import com.colonelpanic.eva.devicecontrol.skydive.skydiveInkAvailable
 import com.colonelpanic.eva.diagnostics.AndroidDiagnostics
 import com.colonelpanic.eva.providers.openai.ModelKind
 import com.colonelpanic.eva.ui.DictateSpeech
@@ -91,6 +92,16 @@ class MainActivity : ComponentActivity() {
             contentPermissionRevision++
             eva.configuration.onLocalChange()
             eva.extensions.refresh()
+        }
+    private val skydiveMicrophone =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            val pending = voice.pendingSkydive ?: return@registerForActivityResult
+            voice.pendingSkydive = null
+            if (!granted && pending.text == null) {
+                Toast.makeText(this, "Allow microphone access or type your request to start Skydive.", Toast.LENGTH_LONG).show()
+            } else {
+                sendSkydive(pending.text, pending.threadId, null)
+            }
         }
     private val runtimePermissions =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -183,7 +194,20 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun submitSkydive(
-        text: String,
+        text: String?,
+        threadId: String?,
+        turnId: String?,
+    ) {
+        if (turnId == null && eva.capabilities.deviceTask.skydiveVoice && !MicrophonePermission.isGranted(this)) {
+            voice.pendingSkydive = VoiceAccessModel.SkydiveStart(text, threadId)
+            skydiveMicrophone.launch(MicrophonePermission.PERMISSION)
+        } else {
+            sendSkydive(text, threadId, turnId)
+        }
+    }
+
+    private fun sendSkydive(
+        text: String?,
         threadId: String?,
         turnId: String?,
     ) {
@@ -504,6 +528,7 @@ class MainActivity : ComponentActivity() {
             canControlScreen = eva.deviceControlHost != null,
             shizukuAccess = shizuku,
             screenControlEnabled = screenControl,
+            skydiveInkAvailable = remember(contentPermissionRevision) { skydiveInkAvailable(this) },
             webResearch = webResearch,
             webResearchNotice = webResearchNotice,
             callAgent = callAgent,

@@ -9,6 +9,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
@@ -92,11 +93,13 @@ class SkydiveSignaling(
                     // The desktop wire dialect is the one supported by the observed service.
                     put("platform", "macos")
                     put("reasoning_effort", effort)
+                    // Without it the model has no way to end a session the user asks it to end.
+                    putJsonArray("command_extensions") { add(JsonPrimitive("hangup")) }
                     if (drawing) {
                         putJsonObject("drawing") {
                             putJsonArray("supported") {
-                                add(kotlinx.serialization.json.JsonPrimitive("ink"))
-                                add(kotlinx.serialization.json.JsonPrimitive("annotations.clear"))
+                                add(JsonPrimitive("ink"))
+                                add(JsonPrimitive("annotations.clear"))
                             }
                         }
                     }
@@ -109,21 +112,21 @@ class SkydiveSignaling(
                 put(
                     "context",
                     wording
-                        .message("skydive.screen")
+                        .message("skydive.live")
                         .replace("{width}", display.width.toString())
-                        .replace("{height}", display.videoHeight.toString())
-                        .replace("{done}", wording.message("skydive.done"))
-                        .replace("{blocked}", wording.message("skydive.blocked")) +
-                        if (drawing) "\n" + wording.message("skydive.ink") else "",
+                        .replace("{height}", display.height.toString()) +
+                        "\n" + wording.message(if (drawing) "skydive.live.ink" else "skydive.live.silent"),
                 )
-                putJsonArray("input") {
-                    addJsonObject {
-                        put("type", "message")
-                        put("role", "user")
-                        putJsonArray("content") {
-                            addJsonObject {
-                                put("type", "input_text")
-                                put("text", goal)
+                if (goal.isNotBlank()) {
+                    putJsonArray("input") {
+                        addJsonObject {
+                            put("type", "message")
+                            put("role", "user")
+                            putJsonArray("content") {
+                                addJsonObject {
+                                    put("type", "input_text")
+                                    put("text", goal)
+                                }
                             }
                         }
                     }

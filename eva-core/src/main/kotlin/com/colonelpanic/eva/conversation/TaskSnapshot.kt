@@ -20,6 +20,8 @@ data class TaskSnapshot(
     val questions: List<QuestionEvidence> = emptyList(),
     /** The live call task this turn owns. */
     val call: com.colonelpanic.eva.call.CallTaskSnapshot? = null,
+    /** What a live screen session last reported, for its notification. */
+    val progress: String? = null,
 )
 
 enum class TaskKind {

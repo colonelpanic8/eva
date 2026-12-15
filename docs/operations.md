@@ -527,27 +527,48 @@ Use **Skydive** on a disconnected, idle conversation. Sign in with ChatGPT
 and enable **Settings → Screen control** with at least one ready backend.
 For Shizuku, authorize EVA in the Shizuku manager. For Portal, configure its
 local token and accessibility service. Allow notifications for the background
-stop button. Keep the phone unlocked. Bring the desired app to the front,
-switch to EVA, select Skydive and send a task. The prior app is visible once
-EVA moves to the background. Returning to EVA pauses capture and input. Send
-a correction to resume, switch back to the target app or tap **Stop**.
-Use **Stop Skydive** if the service goes idle. The task can see anything
-visible on the shared screen, including notifications, and can change other
-apps. Start with a reversible task.
+**End Skydive** button. Keep the phone unlocked. Bring the desired app to the
+front, switch to EVA, select Skydive and tap **Start listening**. EVA returns
+to the prior app. Wait for **Skydive is listening** and speak. You can also
+start with a typed or dictated request.
 
-To let Skydive point out a control, open **Settings → Screen control →
-Overlay permission** and allow EVA to display over other apps. Ask for a
-label or outline. The annotation stays visible during the task and clears
-when you return to EVA or stop sharing. An app or Android can hide overlays
-on protected screens. Without the overlay grant, phone control works as before.
+The session then stays open. Speak the next request or question, or return to
+EVA and type it. Returning to EVA pauses capture and input and mutes the
+microphone. Send a message, or switch back to the target app, to resume. The
+session ends when you tap **End Skydive** in the notification or **Stop** in
+EVA, when you ask Skydive to end it, when the phone locks or the screen size
+changes (unfolding), or when the service closes it. The session can see
+anything visible on the shared screen, including notifications, and can change
+other apps. Start with a reversible request.
+
+**Settings → Screen control → Talk to Skydive**
+(`capabilities.deviceTask.skydiveVoice`, on by default) sends the microphone
+for the length of the session. EVA asks for the microphone permission when a
+session starts without it. If the permission is refused or Android withholds
+background microphone access, send a typed request to start without voice.
+If the setting is off, the button is hidden and typed requests use no live
+microphone. The notification indicates when Skydive cannot listen.
+
+Skydive answers by writing on the screen. To see its replies, open **Settings
+→ Screen control → Overlay permission** and allow EVA to display over other
+apps. Without that grant Skydive can act but cannot reply, and each refused
+drawing is listed in the receipt with that reason. Replies and outlines stay
+visible until the next request and clear when you return to EVA or the session
+ends. The notification shows the latest reply too. An app or Android can hide
+overlays on protected screens.
+
+Portal captures about 2.5 frames per second through its accessibility
+service. Shizuku captures about 10, so Skydive reacts faster with Shizuku
+running.
 
 **Settings → Screen control → Skydive reasoning effort** sets
 `capabilities.deviceTask.skydiveEffort`. `none` and `xlow` act fastest and
 make more mistakes. The 2048 recording used `none`.
 
 The service is experimental and subscription-only. An HTTP 401 calls for a
-fresh sign-in. HTTP 403 can mean that the account lacks access. A result
-marked done is the model's report. Check important outcomes in the app.
+fresh sign-in. HTTP 403 can mean that the account lacks access. The receipt
+says how the session ended and how many inputs it sent, not whether a request
+succeeded. Check important outcomes in the app.
 An interruption or a missing input receipt is never a reason to replay a
 mutation automatically.
 
@@ -574,11 +595,13 @@ skydive_test liveCorrectionChangesTheSecondTargetAfterPausing -e evaLiveSkydive 
 ```
 
 The first test is offline. The two live tests draw their own screens and
-simulate taps. For the remaining tests, use an empty test emulator, complete
+simulate taps. A session no longer ends itself, so each live test ends it once
+the screen shows the requested result. For the remaining tests, use an empty test emulator, complete
 EVA Debug's initial permission prompts, allow notifications and configure the
 backend under test. The offline notification test requires a signed-out app.
 It uses an empty account to exercise the composer, holds the device lease to
-keep the task queued and removes that account on exit.
+keep the task queued and removes that account on exit. The test uses the
+emulator's Portal service if the route needs a token.
 
 The **real input** tests require the
 [cross-app fixture](../experiments/device-control/README.md). They check the
@@ -600,14 +623,34 @@ With Portal and the overlay grant ready, run
 `liveInkAndTouchThroughOnDedicatedEmulator` with both live test flags.
 Start the cross-app fixture with its counter at zero. The test verifies
 that Skydive draws a label and outline, an independent tap reaches the
-underlying button, and a correction updates the label in the same session.
+underlying button, and a typed message updates the label in the same session.
+`liveQuestionIsAnsweredOnScreenAndTheSessionTakesAFollowUp` asks what the
+counter shows, waits for the written reply, checks that the session is still
+open, then asks for a tap and the new value.
+
+To verify two spoken turns, grant the microphone permission and reset the
+counter to zero. Supply two 48 kHz mono signed 16-bit little-endian PCM files
+on the emulator. In `/data/local/tmp/eva-tap.pcm` ask for one tap on Increment
+counter. In `/data/local/tmp/eva-ask.pcm` ask what number the counter now
+shows and request an on-screen answer. Run
+`liveSpokenRequestAndFollowUpOnDedicatedEmulator` with both live test flags
+and `-e evaSpeechFixture true`. The test substitutes the audio at the WebRTC
+capture callback, sends no typed request, and checks for a single real tap and
+a rendered answer. It exercises the encoder, the service and Android input
+and drawing. It does not measure a physical microphone.
+
+With the same fixture open, run `liveListeningFromComposerOnDedicatedEmulator`
+with both live flags and the subscription bridge. It starts from **Start
+listening**, waits for microphone status, ends the session from the notification
+and checks its receipt.
 
 To verify the complete flow, open the Android Settings home screen on the
 disposable emulator with Dark theme off. Enable Portal and run
 `liveDarkThemeFromComposerOnDedicatedEmulator` with both live test flags
 and the subscription bridge's `credentialPort`. The test submits the
-request through EVA's composer, waits for its action receipt, and reads
-Android's night mode independently. It removes the temporary sign-in afterward.
+request through EVA's composer, reads Android's night mode independently,
+uses the notification to end the session, and checks its receipt. It
+removes the temporary sign-in afterward.
 The recorded run took 8.40 s from tapping Send to the saved completion
 receipt. It used Portal to scroll through Settings, open Display & touch and
 turn on Dark theme. Android reported `Night mode: yes`. A later run on the
@@ -624,8 +667,24 @@ in five consecutive runs (3.67–4.21 s). Each fixture test read back the
 result from Android. Times run from agent start through the model's completion
 report, excluding test setup. The notification test launched a sample task
 from the composer and stopped it before any screen input. These checks do
-not establish physical-device latency, arbitrary task accuracy, or a guarantee
-that the model always ends a session.
+not establish physical-device latency or arbitrary task accuracy.
+
+After Skydive became a live session (2026-12-14, same emulator), the
+synthetic targets were reached at 2.13 s and 2.84 s and the paused-message
+test took 3.92 s. Portal incremented the fixture counter in 3.56 s. The
+question test drew the reply `0`, stayed open, tapped once on a typed
+follow-up and drew `1`. The composer test turned on Dark theme in 13.2 s with
+six inputs, with the microphone permission granted: the work service took the
+`microphone` type, WebRTC started `AudioRecord`, the session wrote
+"Dark theme is on." and stayed open until the test ended it, and the receipt
+read "The Skydive session ended after 6 phone inputs."
+
+On the same emulator a voice-only launch from the composer reached
+**Listening and watching** in 3.05 s. Android reported WebRTC recording start
+and stop around the session. In the separate two-request audio test the
+counter reached 1 in 1.75 s and the follow-up drew `1` in 1.88 s, each
+measured from the start of the corresponding synthetic utterance. The test
+ended the session after confirming it stayed connected.
 
 ### Device-control parity
 
@@ -823,6 +882,7 @@ capabilities:
     model: gpt-6-sol
     reasoningEffort: low
     skydiveEffort: low
+    skydiveVoice: true
     maxScreens: 6
     historyLines: 30
 ```

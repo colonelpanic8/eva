@@ -35,7 +35,10 @@ import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import java.util.UUID
 
-/** A single admitted device task. Screen capture runs independently of ordered command delivery. */
+/**
+ * One live session under a single device lease. It stays open for spoken and typed follow-ups until the
+ * user, the model or the service ends it. Screen capture runs independently of ordered command delivery.
+ */
 class SkydiveTaskAgent(
     private val session: SkydiveSession,
     private val nanoTime: () -> Long = System::nanoTime,
@@ -55,6 +58,7 @@ class SkydiveTaskAgent(
     override var effects = 0
         private set
     private val inputSummary get() = if (effects == 1) "1 phone input" else "$effects phone inputs"
+    private val idle get() = session.microphoneProblem?.let { "Skydive · Watching the screen. $it" } ?: "Skydive · Listening and watching"
     private var uncertain = false
     private val acknowledged = mutableMapOf<String, JsonObject>()
     private val pending = mutableSetOf<String>()
@@ -64,6 +68,8 @@ class SkydiveTaskAgent(
     private var startNanos = 0L
     private var lastInputNtpMillis = 0L
     private var lastVisibleSince: Long? = null
+
+    @Volatile private var connected = false
     private lateinit var commands: SkydiveCommands
     private lateinit var report: (TaskProgress) -> Unit
 
@@ -94,7 +100,8 @@ class SkydiveTaskAgent(
                     startNanos = nanoTime()
                     progress(TaskPhase.OBSERVING, "Skydive · Connecting to the phone screen…")
                     commands = SkydiveCommands(session.connect(goal))
-                    progress(TaskPhase.THINKING, "Skydive · Sharing screen with OpenAI")
+                    connected = true
+                    progress(TaskPhase.THINKING, idle)
                     coroutineScope {
                         val video =
                             launch {
@@ -128,7 +135,11 @@ class SkydiveTaskAgent(
                 work.await()
             } catch (error: CancellationException) {
                 currentCoroutineContext().ensureActive()
-                if (isStopped) result(TaskStatus.CANCELLED, "Stopped Skydive.") else failure("The Skydive connection timed out.")
+                when {
+                    !isStopped -> failure("The Skydive connection timed out.")
+                    connected -> result(TaskStatus.COMPLETED, "The Skydive session ended after $inputSummary.")
+                    else -> result(TaskStatus.CANCELLED, "Stopped Skydive.")
+                }
             } catch (_: SkydiveDisconnected) {
                 disconnected()
             } catch (_: ClosedReceiveChannelException) {
@@ -167,12 +178,13 @@ class SkydiveTaskAgent(
             if (effects > 0) "$reason Earlier inputs ($effects) may have changed the phone." else reason,
         )
 
+    /** The service ends idle and expired sessions itself. Only a dropped connection or an error reason is a failure. */
     private fun disconnected(event: JsonObject? = null): TaskResult {
-        val ended = "Skydive " + (event?.code("reason")?.let { "closed the session ($it)" } ?: "disconnected")
-        return if (effects == 0) {
-            failure("$ended before sending any phone input.")
-        } else {
-            result(TaskStatus.UNKNOWN, "$ended after $inputSummary. Check the screen to verify the result.")
+        val reason = event?.code("reason")
+        return when {
+            event == null -> failure("Skydive disconnected.")
+            reason?.endsWith("_error") == true -> failure("Skydive closed the session ($reason).")
+            else -> result(TaskStatus.COMPLETED, "Skydive closed the session${reason?.let { " ($it)" }.orEmpty()} after $inputSummary.")
         }
     }
 
@@ -212,14 +224,14 @@ class SkydiveTaskAgent(
                 put("submission_id", UUID.randomUUID().toString())
             }
         sentRevision++
-        progress(TaskPhase.THINKING, "Skydive · Sending correction…")
+        progress(TaskPhase.THINKING, "Skydive · Sending your message…")
     }
 
     private suspend fun receive(event: JsonObject): TaskResult? {
         when (event.str("type")) {
             "input.accepted" -> {
                 if (pending.remove(event.str("client_event_id")) && pending.isEmpty()) {
-                    progress(TaskPhase.THINKING, "Skydive · Correction received")
+                    progress(TaskPhase.THINKING, "Skydive · Message received")
                 }
             }
 
@@ -241,6 +253,10 @@ class SkydiveTaskAgent(
 
             "annotations.clear" -> {
                 session.draw(commands.clearInk().ink)
+            }
+
+            "computer.label.updated" -> {
+                spoken(event.str("title") ?: event.str("text") ?: event.str("label"))
             }
 
             "error" -> {
@@ -288,13 +304,16 @@ class SkydiveTaskAgent(
             val type = command.str("type").orEmpty()
             val needsFrame = type in POINTER_COMMANDS
             val ready = !needsFrame || (fresh && previousEffects == effects)
-            if (!broken && ready && !stale && !checking && pending.isEmpty() && sentRevision == revision) {
+            // A mark depends on no frame. It only needs the target app in front.
+            val current = if (type in DRAWING) visibleSince != null else ready && !stale
+            if (!broken && current && !checking && pending.isEmpty() && sentRevision == revision) {
                 try {
                     val action = commands.parse(command)
                     succeeded = true
                     when (action) {
                         is ScreenCommand.Draw -> {
-                            succeeded = session.draw(action.ink)
+                            session.draw(action.ink)?.let { throw SkydiveRejected(it) }
+                            (action.ink as? SkydiveInk.Mark)?.label?.let(::spoken)
                         }
 
                         is ScreenCommand.Input -> {
@@ -320,35 +339,29 @@ class SkydiveTaskAgent(
                             output = "Android (${commands.x}, ${commands.y})"
                         }
 
-                        ScreenCommand.Done -> {
-                            terminal = result(TaskStatus.COMPLETED, "Skydive marked the task done after $inputSummary.")
+                        ScreenCommand.Finished -> {
+                            commands.releaseModifiers()
+                            commands.discardDrag()
                         }
 
-                        ScreenCommand.Blocked -> {
-                            terminal = failure("Skydive reported that it could not finish the task.")
-                        }
-
-                        ScreenCommand.Stop -> {
-                            terminal =
-                                result(
-                                    TaskStatus.UNKNOWN,
-                                    "Skydive stopped after $inputSummary. Check the screen to verify the result.",
-                                )
+                        ScreenCommand.Hangup -> {
+                            terminal = result(TaskStatus.COMPLETED, "Skydive ended the session after $inputSummary.")
                         }
                     }
                 } catch (error: SkydiveFailure) {
                     succeeded = false
                     terminal = failure(checkNotNull(error.message))
-                } catch (_: IllegalArgumentException) {
+                } catch (error: IllegalArgumentException) {
                     // The service learns from the failed receipt and can try another way.
                     succeeded = false
                     commands.discardDrag()
                     val kind = type.removePrefix("computer.").takeIf(CODE::matches) ?: "unrecognized"
-                    steps += WorkerStep(steps.size + 1, sentRevision, kind, "unsupported", StepTiming(), id, detail = "Skipped $kind")
+                    val skipped = "Skipped $kind" + (error as? SkydiveRejected)?.let { ": ${it.reason}" }.orEmpty()
+                    steps += WorkerStep(steps.size + 1, sentRevision, kind, "unsupported", StepTiming(), id, detail = skipped)
                     if (++unsupported >= UNSUPPORTED_LIMIT) {
                         terminal = failure("Skydive sent $UNSUPPORTED_LIMIT inputs in a row that this phone cannot perform.")
                     } else {
-                        progress(TaskPhase.PROGRESS, "Skydive · Skipped an input this phone cannot perform ($kind)")
+                        progress(TaskPhase.PROGRESS, "Skydive · $skipped")
                     }
                 }
                 if (succeeded) unsupported = 0
@@ -421,14 +434,22 @@ class SkydiveTaskAgent(
                     detail = action.detail,
                     backend = session.backend,
                 )
-            progress(TaskPhase.PROGRESS, "Skydive · Sharing screen with OpenAI")
+            progress(TaskPhase.PROGRESS, idle)
         }
+    }
+
+    /** Shown while the session runs. The service's words never enter the receipt. */
+    private fun spoken(text: String?) {
+        val line = text?.replace(Regex("\\s+"), " ")?.trim()?.takeIf { it.isNotEmpty() } ?: return
+        progress(TaskPhase.PROGRESS, "Skydive · " + if (line.length > SPOKEN_LIMIT) line.take(SPOKEN_LIMIT - 1) + "…" else line)
     }
 
     private companion object {
         const val NTP_EPOCH_MILLIS = 2_208_988_800_000L
         const val UNSUPPORTED_LIMIT = 20
+        const val SPOKEN_LIMIT = 160
         val POINTER_COMMANDS = setOf("computer.click", "computer.scroll", "computer.drag", "computer.release")
+        val DRAWING = setOf("computer.ink", "annotations.clear", "computer.annotations.clear")
         val CODE = Regex("[A-Za-z0-9_.:-]{1,64}")
     }
 }

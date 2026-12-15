@@ -211,7 +211,7 @@
         <service
             android:name=".conversation.TurnWorkService"
             android:exported="false"
-            android:foregroundServiceType="specialUse|shortService"
+            android:foregroundServiceType="specialUse|shortService|microphone"
             tools:targetApi="34">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="User-requested assistant tasks, delegated research, and device automation continuing after the assistant UI or voice call closes; active work is visible and stoppable." />

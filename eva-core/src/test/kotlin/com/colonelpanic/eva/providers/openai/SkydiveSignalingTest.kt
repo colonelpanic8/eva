@@ -20,6 +20,23 @@ import org.junit.Test
 
 class SkydiveSignalingTest {
     @Test
+    fun `listening starts with no invented user message and allows visible answers`() {
+        val access = SubscriptionAccess({ error("No network") }, "1.0.0")
+        val signaling = SkydiveSignaling(access, Wording.bundled, "low", drawing = true)
+        val session = signaling.payload("offer", "", SkydiveDisplay(640, 1152, 1080, 1920)).getValue("session").jsonObject
+        assertFalse("input" in session)
+        assertEquals(
+            """["ink","annotations.clear"]""",
+            session
+                .obj("computer")
+                ?.obj("drawing")
+                ?.get("supported")
+                .toString(),
+        )
+        assertTrue(session.str("context").orEmpty().contains("text1"))
+    }
+
+    @Test
     fun `only the current goal and screen contract are signaled with fresh subscription credentials`() =
         runTest {
             var generation = 0
@@ -58,7 +75,7 @@ class SkydiveSignalingTest {
             val session = request.getValue("session").jsonObject
             assertEquals(setOf("type", "computer", "context", "input"), session.keys)
             assertEquals("skydive", session.str("type"))
-            assertTrue(session.str("context").orEmpty().contains("640 by 1248"))
+            assertTrue(session.str("context").orEmpty().contains("640 by 1152"))
             val message =
                 session
                     .getValue("input")
@@ -76,6 +93,7 @@ class SkydiveSignalingTest {
                     .str("text"),
             )
             assertEquals("low", session.obj("computer")?.str("reasoning_effort"))
+            assertEquals("[\"hangup\"]", session.obj("computer")?.get("command_extensions").toString())
             assertEquals(
                 "true",
                 session

@@ -603,10 +603,16 @@ private fun ScreenControlSection(
             state.deviceTask.skydiveEffort,
             DeviceTaskConfiguration.SKYDIVE_EFFORTS,
         ) { actions.onDeviceTaskChange(state.deviceTask.copy(skydiveEffort = it)) }
+        SettingsSwitchRow(
+            title = "Talk to Skydive",
+            supporting = "Sends your microphone to OpenAI during a Skydive session so you can speak requests.",
+            checked = state.deviceTask.skydiveVoice,
+            onCheckedChange = { actions.onDeviceTaskChange(state.deviceTask.copy(skydiveVoice = it)) },
+        )
         if (Build.VERSION.SDK_INT >= 26) {
             SettingsRow(
                 title = "Skydive annotations",
-                supporting = "Allow EVA to draw outlines and labels over the app you share.",
+                supporting = "Skydive cannot speak. Allow EVA to draw its replies, outlines and labels over the app you share.",
             ) {
                 TextButton(onClick = {
                     context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, "package:${context.packageName}".toUri()))
