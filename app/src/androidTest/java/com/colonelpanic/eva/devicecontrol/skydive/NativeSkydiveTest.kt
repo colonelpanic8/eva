@@ -200,19 +200,29 @@ class NativeSkydiveTest {
         val device = UiDevice.getInstance(instrumentation)
         val controller = app.controller
         val originalToken = app.capabilities.portalToken()
+        val originalSettings = app.capabilities.deviceTask
         runBlocking { lease.acquire("test-holder") }
         try {
             // The lease blocks capture. The composer still requires one configured route.
             if (originalToken == null && "portal" in app.capabilities.deviceTask.backends) {
                 app.capabilities.savePortalToken(portalToken())
             }
+            app.capabilities.saveDeviceTask(originalSettings.copy(skydiveVoice = true))
             app.chatGpt.save(emptyAccount)
             ActivityScenario.launch(MainActivity::class.java).use {
                 runBlocking {
                     withTimeout(30_000) {
                         checkNotNull(device.wait(Until.findObject(By.text("Skydive")), 10_000)).click()
+                        check(device.wait(Until.hasObject(By.text("Start listening")), 5_000))
+                        checkNotNull(device.wait(Until.findObject(By.text("Live microphone")), 5_000)).click()
+                        check(device.wait(Until.gone(By.text("Start listening")), 5_000))
+                        assertEquals(originalSettings.copy(skydiveVoice = false), app.capabilities.deviceTask)
+                        check(controller.taskSnapshots.value.isEmpty())
                         val sample = "Open the Clock app"
                         checkNotNull(device.wait(Until.findObject(By.text(sample)), 5_000)).click()
+                        checkNotNull(device.wait(Until.findObject(By.desc("Screen control settings")), 5_000)).click()
+                        check(device.wait(Until.hasObject(By.text("Settings")), 8_000))
+                        device.pressBack()
                         checkNotNull(device.wait(Until.findObject(By.desc("Send").enabled(true)), 5_000)).click()
                         val task =
                             controller.taskSnapshots
@@ -253,6 +263,7 @@ class NativeSkydiveTest {
                     ?.let(controller::stopTask)
             }
             app.chatGpt.clear()
+            app.capabilities.saveDeviceTask(originalSettings)
             if (originalToken == null) app.capabilities.savePortalToken("")
             configurator.setUiAutomationFlags(automationFlags)
             // Instrumentation may kill the process before the account store's asynchronous removal reaches disk.
@@ -612,21 +623,37 @@ class NativeSkydiveTest {
                                 .toString()
                                 .contains(reply),
                         )
-                        check(device.openNotification())
-                        checkNotNull(device.wait(Until.findObject(By.text("Skydive · Live session")), 5_000)).click()
-                        app.backgroundSince.first { it == null }
-                        check(device.wait(Until.hasObject(By.text("Skydive · Last reply")), 8_000))
-                        check(device.wait(Until.hasObject(By.text(reply)), 5_000))
+
+                        suspend fun openReply() {
+                            check(device.openNotification())
+                            checkNotNull(device.wait(Until.findObject(By.text("Skydive · Live session")), 5_000)).click()
+                            app.backgroundSince.first { it == null }
+                            check(device.wait(Until.hasObject(By.text("Latest reply")), 8_000))
+                            check(device.wait(Until.hasObject(By.text(reply)), 5_000))
+                        }
+                        openReply()
+                        checkNotNull(device.wait(Until.findObject(By.text("Resume")), 5_000)).click()
+                        app.backgroundSince.first { it != null }
+                        check(device.wait(Until.hasObject(By.pkg(target)), 5_000))
+                        assertEquals(
+                            task.taskId,
+                            controller.taskSnapshots.value
+                                .single()
+                                .taskId,
+                        )
+                        openReply()
+                        checkNotNull(device.wait(Until.findObject(By.text("End Skydive")), 5_000)).click()
+                    } else {
+                        notification.actions
+                            .single { it.title.toString() == "End Skydive" }
+                            .actionIntent
+                            .send()
                     }
-                    notification.actions
-                        .single { it.title.toString() == "End Skydive" }
-                        .actionIntent
-                        .send()
                     controller.taskSnapshots.first { tasks -> tasks.none { it.taskId == task.taskId } }
                     val receipt = app.invocations.history().single { it.turnId == task.taskId }
                     assertEquals(receipt.message, InvocationStatus.COMPLETED, receipt.status)
                     if (readReply) {
-                        check(device.wait(Until.gone(By.text("Skydive · Last reply")), 5_000))
+                        check(device.wait(Until.gone(By.text("Latest reply")), 5_000))
                         device.pressBack()
                     } else {
                         assertEquals(target, device.currentPackageName)

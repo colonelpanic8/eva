@@ -534,23 +534,24 @@ start with a typed or dictated request.
 
 The session then stays open. Speak the next request or question, or return to
 EVA and type it. Returning to EVA pauses capture and input and mutes the
-microphone. Send a message, or switch back to the target app, to resume. The
-session ends when you tap **End Skydive** in the notification or **Stop** in
-EVA, when you ask Skydive to end it, when the phone locks or the screen size
+microphone. Tap **Resume**, send a message or switch back to the target app
+to continue. The session ends when you tap **End Skydive** in the notification
+or in EVA, when you ask Skydive to end it, when the phone locks or the screen size
 changes (unfolding), or when the service closes it. The session can see
 anything visible on the shared screen, including notifications, and can change
 other apps. Start with a reversible request.
 
-**Settings → Screen control → Talk to Skydive**
-(`capabilities.deviceTask.skydiveVoice`, on by default) sends the microphone
-for the length of the session. EVA asks for the microphone permission when a
-session starts without it. If the permission is refused or Android withholds
+**Live microphone** on the start screen and **Settings → Screen control →
+Talk to Skydive** edit the same setting (`capabilities.deviceTask.skydiveVoice`,
+on by default). EVA asks for microphone access when a session starts
+without permission. If you decline or Android withholds
 background microphone access, send a typed request to start without voice.
-If the setting is off, the button is hidden and typed requests use no live
+If the setting is off, **Start listening** is hidden and typed requests use no live
 microphone. The notification indicates when Skydive cannot listen.
 
-For on-screen replies, open **Settings → Screen control → Overlay permission**
-and allow EVA to display over other apps. The **Skydive · Listening** indicator
+For on-screen replies, tap **Show on screen** in Skydive or open
+**Settings → Screen control → Overlay permission** and allow EVA to display
+over other apps. The **Skydive · Listening** indicator
 appears once the target screen is streaming. Its bars move with local microphone
 input. A dot means the microphone is off. If the indicator reports no microphone
 signal while you speak, check Android microphone access or try typing. The
@@ -558,8 +559,8 @@ indicator can also report missing outgoing video or audio. These checks do
 not confirm that the service heard or understood a request.
 
 Skydive writes answers over the app. It can clear or replace them on the next
-request. Returning to EVA clears the overlay and shows **Skydive · Last reply**
-in the conversation. This also works without overlay permission and when
+request. Returning to EVA clears the overlay and shows **Latest reply**
+with a **Copy** button. This also works without overlay permission and when
 Android or another app hides overlays. Tap the running notification to get
 there. The latest reply is selectable until the session ends. It is left out
 of saved history. When a session ends with no inputs, drawings or reply,
@@ -608,8 +609,9 @@ the screen shows the requested result. For the remaining tests, use an empty tes
 EVA Debug's initial permission prompts, allow notifications and configure the
 backend under test. The offline notification test requires a signed-out app.
 It uses an empty account to exercise the composer, holds the device lease to
-keep the task queued and removes that account on exit. The test uses the
-emulator's Portal service if the route needs a token.
+keep the task queued and removes that account on exit. It checks that turning
+off **Live microphone** updates the portable setting without starting a task.
+The test uses the emulator's Portal service if the route needs a token.
 
 The **real input** tests require the
 [cross-app fixture](../experiments/device-control/README.md). They check the
@@ -639,7 +641,9 @@ open, then asks for a tap and the new value.
 To verify actual text rendering independently of the live service, wake and
 unlock a test device running API 30 or later. Grant overlay access to EVA
 Debug, then run the following check. It reads pixels only from a private
-virtual display owned by the test app. Check that instrumentation reports
+virtual display owned by the test app. The two tests exercise text and
+status placement, erasing and clearing, and moving a label away from a
+busy region without drifting across subsequent frames. Check that instrumentation reports
 pixel counts, since the test skips if a prerequisite is missing.
 
 ```sh
@@ -717,7 +721,18 @@ geometry, a live session with injected speech tapped the counter in 2.12 s
 and answered “What number is the counter showing now?” in 1.74 s. The
 recording showed both the action confirmation and the follow-up reply.
 The composer question test passed with overlay access both allowed and
-denied. The hardware check did not stream the user's screen or microphone.
+denied. The Fold check did not stream the user's screen or microphone.
+
+On a Pixel 9 Pro XL running Android 17, EVA Debug used Shizuku to enter
+84 × 1.2 and divide by four in Calculator. The result stayed visible under
+the revised overlay, including the two-line follow-up about the $4.20 tip
+per person. Two live microphone sessions received multiple replies each
+with no skipped drawings. The first ended on a blocked action. These tests
+used a temporary USB harness for session negotiation, with the screen,
+audio, overlay and input running on the phone. They did not exercise
+production sign-in. On the API 36 emulator, a live reply survived opening
+EVA from the notification, resuming the same session and opening EVA
+again, both with and without overlay access.
 
 ### Device-control parity
 

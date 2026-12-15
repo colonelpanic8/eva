@@ -71,6 +71,7 @@ fun EvaApp(
     onShareDiagnostics: (String) -> Unit = {},
     onSubmit: (String) -> Unit,
     onSkydive: (String?, String?, String?) -> Unit = { _, _, _ -> },
+    onResumeSkydive: () -> Unit = {},
     onAnswer: (String, String) -> Unit = { _, answer -> onSubmit(answer) },
     onConnect: () -> Unit = {},
     onVoice: () -> Unit = {},
@@ -90,6 +91,7 @@ fun EvaApp(
     androidx.compose.runtime.LaunchedEffect(conversationRequest) {
         if (conversationRequest > 0) destination = EvaDestination.CONVERSATION
     }
+    var skydiveDraft by rememberSaveable(state.threadId, state.skydiveTurnId) { mutableStateOf<String?>(null) }
     var showScreenControl by rememberSaveable { mutableStateOf(false) }
     var draftRequest by rememberSaveable { mutableStateOf<String?>(null) }
 
@@ -131,7 +133,11 @@ fun EvaApp(
                     onSkydive = onSkydive,
                     signedInToChatGpt = settings.account != null,
                     screenControlEnabled = settings.screenControlEnabled,
+                    skydiveDraft = skydiveDraft,
+                    onSkydiveDraftChange = { skydiveDraft = it },
                     skydiveVoice = settings.deviceTask.skydiveVoice,
+                    onSkydiveVoiceChange = { settingsActions.onDeviceTaskChange(settings.deviceTask.copy(skydiveVoice = it)) },
+                    onResumeSkydive = onResumeSkydive,
                     skydiveInkAvailable = settings.skydiveInkAvailable,
                     skydiveSignIn = {
                         ChatGptSignIn(

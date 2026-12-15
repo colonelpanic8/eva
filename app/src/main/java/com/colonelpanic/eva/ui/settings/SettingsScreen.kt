@@ -5,7 +5,6 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.os.Build
-import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -50,7 +49,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import androidx.core.net.toUri
 import com.colonelpanic.eva.adapters.android.DeviceControlHost
 import com.colonelpanic.eva.conversation.prompt.VoiceCallMode
 import com.colonelpanic.eva.data.configuration.ConfigurationStatus
@@ -64,6 +62,7 @@ import com.colonelpanic.eva.ui.MenuButton
 import com.colonelpanic.eva.ui.ModelPicker
 import com.colonelpanic.eva.ui.ReasoningEffortPicker
 import com.colonelpanic.eva.ui.evaTopAppBarColors
+import com.colonelpanic.eva.ui.openSkydiveOverlaySettings
 import com.colonelpanic.eva.ui.theme.EvaTheme
 
 /**
@@ -615,7 +614,7 @@ private fun ScreenControlSection(
                 supporting = "Skydive cannot speak. Allow EVA to draw its replies, outlines and labels over the app you share.",
             ) {
                 TextButton(onClick = {
-                    context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, "package:${context.packageName}".toUri()))
+                    context.openSkydiveOverlaySettings()
                 }) { Text("Overlay permission") }
             }
         }
@@ -867,7 +866,7 @@ internal fun ChatGptSignIn(
  * Approving the code usually happens on another device, where the phone's clipboard cannot
  * help, but copying still saves retyping when the browser is this phone's own.
  */
-private fun copyToClipboard(
+internal fun copyToClipboard(
     context: Context,
     text: String,
     label: String = "EVA sign-in code",

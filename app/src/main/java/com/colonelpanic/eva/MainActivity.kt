@@ -211,8 +211,12 @@ class MainActivity : ComponentActivity() {
         threadId: String?,
         turnId: String?,
     ) {
-        eva.controller.submitSkydive(text, threadId, turnId) {
-            if (!isDestroyed && !isFinishing) moveTaskToBack(true)
+        eva.controller.submitSkydive(text, threadId, turnId, ::returnToSharedApp)
+    }
+
+    private fun returnToSharedApp() {
+        if (!isDestroyed && !isFinishing && !moveTaskToBack(true)) {
+            Toast.makeText(this, "Switch to the app you want to share to resume Skydive.", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -896,6 +900,7 @@ class MainActivity : ComponentActivity() {
                         onStopTask = controller::stopTask,
                         onSubmit = controller::submit,
                         onSkydive = ::submitSkydive,
+                        onResumeSkydive = ::returnToSharedApp,
                         onAnswer = controller::submitAnswer,
                         onConnect = { controller.connect(eva.settings.hostLink()) },
                         onVoice = ::startVoice,

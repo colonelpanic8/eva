@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -76,9 +78,16 @@ internal fun ConnectBar(
                 val voicePrompt = connectPrompt(state, hasVoiceCredential)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = onVoice, enabled = voicePrompt.canConnect) { Text("Start voice") }
-                    OutlinedButton(onClick = onAssistant, enabled = voicePrompt.canConnect && assistantEnabled) { Text("Ask once") }
-                    OutlinedButton(onClick = onConnect, enabled = prompt.canConnect) { Text("Connect for text") }
-                    if (onSkydive != null) OutlinedButton(onClick = onSkydive) { Text("Skydive") }
+                    if (onSkydive != null) {
+                        FilledTonalButton(onClick = onSkydive) {
+                            Icon(SkydiveIcon, contentDescription = null)
+                            Text("Skydive", modifier = Modifier.padding(start = 8.dp))
+                        }
+                    }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = onAssistant, enabled = voicePrompt.canConnect && assistantEnabled) { Text("Ask once") }
+                        OutlinedButton(onClick = onConnect, enabled = prompt.canConnect) { Text("Connect for text") }
+                    }
                 }
                 (
                     if (!hasCredential &&
