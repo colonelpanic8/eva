@@ -1178,8 +1178,17 @@ route follows [Codex 0.162.1's call client](https://github.com/openai/codex/blob
 `POST /backend-api/codex/realtime/calls?intent=quicksilver&architecture=avas`,
 JSON containing `sdp` and `session`, and `OpenAI-Alpha: quicksilver=v2`.
 It uses the `-codex` model name and `cove`, not the public API's name and
-`marin`. Codex now defaults to `gpt-live-1.1-codex`; the 2026-10-15 run below
-used `gpt-live-1-codex`. Codex's subscription voice list excludes Marin. Passing Marin returned
+`marin`. EVA sends `gpt-live-1.2-codex` for GPT-Live 1.2. Codex itself still
+defaulted to `gpt-live-1.1-codex` at 0.179.0 and on `main` on 2026-12-21; the
+2026-10-15 run below used `gpt-live-1-codex`.
+
+On 2026-12-21, a workstation WebRTC probe with the host's ChatGPT Pro login sent
+synthetic speech ("What is two plus three?") to this route as
+`gpt-live-1.1-codex`, `gpt-live-1.2-codex`, and a nonexistent `gpt-live-9.9-codex`.
+All three returned HTTP 201, `session.started`, input captions, and a spoken answer.
+The route reports no model name in `session.started`, turn, or usage events, and it
+accepts unknown names, so the run shows `gpt-live-1.2-codex` works end to end but
+not which model served it. Codex's subscription voice list excludes Marin. Passing Marin returned
 HTTP 201 followed by `Voice session access denied` on the data channel; that
 message did not establish an account entitlement problem. An SDP answer alone
 never establishes a working session: wait for `session.started`.

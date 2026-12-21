@@ -29,7 +29,7 @@ class OpenAiSettings(
     private val mutableHasClaudeKey = MutableStateFlow(secrets.read(CLAUDE_API_KEY) != null)
     val hasClaudeApiKey = mutableHasClaudeKey.asStateFlow()
     private val mutableTextModel = MutableStateFlow(prefs.getString(TEXT_MODEL, null) ?: OpenAiModels.TEXT)
-    private val mutableRealtimeModel = MutableStateFlow(prefs.getString(REALTIME_MODEL, null) ?: OpenAiModels.REALTIME)
+    private val mutableRealtimeModel = MutableStateFlow(prefs.getString(REALTIME_MODEL, null) ?: OpenAiModels.VOICE)
     private val mutableReasoningEffort =
         MutableStateFlow(
             prefs.getString(REASONING_EFFORT, null)?.takeIf { it in OpenAiModels.TEXT_REASONING_EFFORTS }
@@ -67,7 +67,7 @@ class OpenAiSettings(
 
     fun saveTextModel(value: String) = saveModel(TEXT_MODEL, value, OpenAiModels.TEXT, mutableTextModel)
 
-    fun saveRealtimeModel(value: String) = saveModel(REALTIME_MODEL, value, OpenAiModels.REALTIME, mutableRealtimeModel)
+    fun saveRealtimeModel(value: String) = saveModel(REALTIME_MODEL, value, OpenAiModels.VOICE, mutableRealtimeModel)
 
     /** Each leg's reasoning effort is a closed set, so only a known value is stored. */
     fun saveReasoningEffort(value: String) {

@@ -319,11 +319,12 @@ fall back to billable API usage. Provider-specific authentication and transport
 stay behind their adapters. A working provider does not establish a public or
 stable subscription protocol guarantee.
 
-Selecting a `gpt-live-` model (`gpt-live-1.1` by default, or `gpt-live-1`) in the
-portable `models.realtime` setting uses a separate Live adapter and the existing
-WebRTC media implementation. ChatGPT sign-in takes precedence and uses Codex's
-subscription protocol: the model's `-codex` name (`gpt-live-1.1-codex`), the Cove
-voice, and `/backend-api/codex/realtime/calls?intent=quicksilver&architecture=avas`
+A `gpt-live-` model in the portable `models.realtime` setting uses a separate Live
+adapter and the existing WebRTC media implementation. `gpt-live-1.2` is the default
+when no voice model is chosen; `gpt-live-1.1`, `gpt-live-1` and `gpt-realtime-2.1`
+remain selectable, and a stored choice is kept. ChatGPT sign-in takes precedence and
+uses Codex's subscription protocol: the model's `-codex` name (`gpt-live-1.2-codex`),
+the Cove voice, and `/backend-api/codex/realtime/calls?intent=quicksilver&architecture=avas`
 with `OpenAI-Alpha: quicksilver=v2`. Without sign-in, the explicit API key uses
 the public name, Marin, and `/v1/live/sessions`. Settings explain both routes, and
 connection evidence reports the actual model and account. A rejection never

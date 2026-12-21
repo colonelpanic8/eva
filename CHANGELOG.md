@@ -4,6 +4,14 @@ All notable changes to EVA will be documented here.
 
 ## [Unreleased]
 
+### Added
+
+- GPT-Live 1.2, OpenAI's newest voice model, is now the default voice model
+  and the GPT-Live entry in the picker. ChatGPT sign-in uses
+  `gpt-live-1.2-codex` and an API key uses `gpt-live-1.2`. A voice model you
+  already chose, including `gpt-realtime-2.1` or an earlier GPT-Live, is kept
+  and stays selectable. Delegated phone calls still use `gpt-realtime-2.1`.
+
 ## [0.76.2] - 2026-12-15
 
 ### Changed

@@ -15,8 +15,11 @@ object OpenAiModels {
     /** Speech-to-speech model for direct WebRTC sessions. */
     const val REALTIME = "gpt-realtime-2.1"
 
-    const val LIVE = "gpt-live-1.1"
-    const val LIVE_SUBSCRIPTION = "gpt-live-1.1-codex"
+    const val LIVE = "gpt-live-1.2"
+    const val LIVE_SUBSCRIPTION = "gpt-live-1.2-codex"
+
+    /** Voice model used until the user picks one. */
+    const val VOICE = LIVE
 
     fun isLive(model: String): Boolean = model.startsWith("gpt-live-")
 
