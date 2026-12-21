@@ -4,6 +4,8 @@ All notable changes to EVA will be documented here.
 
 ## [Unreleased]
 
+## [0.77.0] - 2026-12-21
+
 ### Added
 
 - GPT-Live 1.2, OpenAI's newest voice model, is now the default voice model
