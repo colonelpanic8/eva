@@ -323,10 +323,12 @@ class OpenAiLiveProviderTest {
     fun `every GPT-Live version uses the Live protocol and its subscription name`() {
         assertTrue(OpenAiModels.isLive("gpt-live-1"))
         assertTrue(OpenAiModels.isLive("gpt-live-1.1"))
-        assertEquals(OpenAiModels.REALTIME, OpenAiModels.callModel("gpt-live-1.1"))
+        assertTrue(OpenAiModels.isLive("gpt-live-1.2"))
+        assertEquals(OpenAiModels.REALTIME, OpenAiModels.callModel("gpt-live-1.2"))
         assertEquals("gpt-live-1-codex", OpenAiModels.subscriptionLive("gpt-live-1"))
         assertEquals("gpt-live-1.1-codex", OpenAiModels.subscriptionLive("gpt-live-1.1"))
-        assertEquals("gpt-live-1.1-codex", OpenAiModels.subscriptionLive("gpt-live-1.1-codex"))
+        assertEquals("gpt-live-1.2-codex", OpenAiModels.subscriptionLive("gpt-live-1.2"))
+        assertEquals("gpt-live-1.2-codex", OpenAiModels.subscriptionLive("gpt-live-1.2-codex"))
     }
 
     private class FakeMedia(

@@ -476,8 +476,8 @@ private fun ModelsSection(
             ModelPicker(
                 "OpenAI voice / phone call model",
                 state.realtimeModel,
-                (state.availableRealtimeModels + OpenAiModels.LIVE).distinct(),
-                OpenAiModels.REALTIME,
+                (state.availableRealtimeModels + OpenAiModels.LIVE + OpenAiModels.REALTIME).distinct(),
+                OpenAiModels.VOICE,
                 actions.onSelectRealtimeModel,
             )
             ReasoningEffortPicker(
